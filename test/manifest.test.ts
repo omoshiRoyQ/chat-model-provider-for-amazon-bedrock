@@ -146,7 +146,7 @@ describe('extension manifest and localization contract', () => {
         const manifest = readJson<{ scripts: Record<string, string> }>('package.json');
         const scripts = manifest.scripts;
 
-        expect(Object.keys(scripts)).toHaveLength(14);
+        expect(Object.keys(scripts)).toHaveLength(13);
         expect(scripts.typecheck).toBe('tsc --noEmit && tsc -p tsconfig.test.json');
         expect(scripts.compile).toBe('pnpm run typecheck && node esbuild.mjs');
         expect(scripts['check-model-cards']).toBeTruthy();
@@ -155,14 +155,15 @@ describe('extension manifest and localization contract', () => {
         expect(scripts.verify).not.toMatch(/check-model-cards|probe-models/);
     });
 
-    /** The user's packaging requirement: tests and prepublish checks run once before a VSIX, without AWS probes or publishing. */
+    /** The user's packaging requirement: prepublish checks and tests run once before a VSIX, without AWS probes or publishing. */
     it('provides one verified packaging entry point while preserving non-packaging verification', () => {
         const { scripts } = readJson<{ scripts: Record<string, string> }>('package.json');
-        expect(scripts['package:verified']).toBe('pnpm run test && pnpm run package && pnpm run package:ls');
-        expect(scripts.package).toBe("node -e \"require('node:fs').mkdirSync('.tmp', { recursive: true })\" && vsce package --no-dependencies --out .tmp");
-        expect(scripts['vscode:prepublish']).toBe('pnpm run typecheck && pnpm run check && node esbuild.mjs --production');
-        expect(scripts.check).toBe('pnpm run check:licenses && pnpm run check:l10n');
-        expect(scripts.verify).toBe('pnpm run compile && pnpm test && pnpm run check && pnpm run package:ls');
-        expect(scripts['package:verified']).not.toMatch(/verify|compile|probe-models|check-model-cards|publish|install/);
+        expect(scripts.package).toBe("node -e \"require('node:fs').mkdirSync('.tmp', { recursive: true })\" && vsce package --no-dependencies --out .tmp && vsce ls --no-dependencies");
+        expect(scripts['vscode:prepublish']).toBe('pnpm run typecheck && pnpm run check && node esbuild.mjs --production && pnpm test');
+        expect(scripts.check).toBe('node scripts/check-licenses.mjs && node scripts/check-l10n.mjs');
+        expect(scripts.verify).toBe('pnpm run typecheck && node esbuild.mjs && pnpm test && pnpm run check && vsce ls --no-dependencies');
+        expect(scripts['package:verified']).toBeUndefined();
+        expect(scripts.package).not.toMatch(/verify|compile|probe-models|check-model-cards|publish|install/);
+        expect(scripts['vscode:prepublish']).not.toMatch(/verify|compile|probe-models|check-model-cards|publish|install/);
     });
 });

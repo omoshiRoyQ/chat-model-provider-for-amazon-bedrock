@@ -2,6 +2,11 @@
 
 [TW](CHANGELOG.zh-tw.md) | [JA](CHANGELOG.ja.md)
 
+## 2.1.2 (2026-12-17)
+
+- Added GPT-6.3 Astra to the built-in list with its published context window, 130,000-token maximum output, 272K long-context threshold, and thinking effort support. Its reasoning effort cannot be `none`, so **Off** uses low effort.
+- Updated the `amazonBedrockProvider.modelPresets` setting description, the README local-storage section, and the minimum-version prompt translations so they match current preset, shared storage, and model-visibility behavior.
+
 ## 2.1.1 (2026-11-28)
 
 - Downloaded regional price tables and AWS model-card caches are now stored in the Default Profile's shared extension storage alongside usage totals, so VS Code Profiles sharing the same local path reuse one **Update Prices** download and refresh open usage panels automatically. When shared storage or its write lock is unavailable, downloads report an error instead of falling back to per-Profile storage.

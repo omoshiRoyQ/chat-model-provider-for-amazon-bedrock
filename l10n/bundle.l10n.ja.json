@@ -81,7 +81,7 @@
     "Select model providers": "モデルプロバイダーを選択",
     "Select providers; no selection means no models": "プロバイダーを選択してください。空の選択ではモデルを表示しません",
     "Minimum version for {0}": "{0} の最小バージョン",
-    "Leave empty for no minimum. Unknown model versions remain visible. A GPT minimum also hides GPT-OSS and Safeguard.": "空欄は下限なしです。選択していないプロバイダーの下限は保存時に削除されます。不明なモデルバージョンは表示を維持します。GPT の下限を設定すると、GPT-OSS と Safeguard も非表示になります。",
+    "Leave empty for no minimum. Unknown model versions remain visible. A GPT minimum also hides GPT-OSS and Safeguard.": "空欄は下限なしです。不明なモデルバージョンは表示を維持します。GPT の下限を設定すると、GPT-OSS と Safeguard も非表示になります。",
     "Enter a version such as 4.6 or 6, or leave empty.": "4.6 や 6 などのバージョンを入力するか、空欄にしてください。",
     "Save": "保存",
     "Save model visibility": "モデル表示設定を保存",

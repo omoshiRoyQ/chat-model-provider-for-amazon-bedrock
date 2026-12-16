@@ -196,8 +196,8 @@ VS Code's own usage and diagnostic data sharing follows the VS Code `telemetry.t
 
 ### Local Storage
 
-- A shared usage file in the Default Profile's extension `globalStorage` directory stores usage totals (profile name, model ID, token and request counts). Hosts that can access the same shared local storage accumulate usage in this file, while totals remain grouped by AWS profile. Scheduled resets automatically refresh the status bar and any open usage panel.
-- VS Code `globalState` stores per-model thinking settings, downloaded price tables, and token limits and prices read from AWS model cards. This data is not synced to other devices. Reset thinking settings with **Set Thinking Effort**; downloaded price tables are replaced when you select **Update Prices**.
+- Shared JSON files in the Default Profile's extension `globalStorage` directory store usage totals (`shared-usage.json`, with profile name, model ID, token and request counts), downloaded regional price tables (`shared-prices.json`), and cached token limits and prices read from AWS model cards (`shared-model-cards.json`). Hosts that can access the same shared local storage reuse these files, while usage totals remain grouped by AWS profile. Downloaded price tables and model-card caches are replaced when you select **Update Prices**, and updates or scheduled resets automatically refresh the status bar and any open usage panel.
+- VS Code `globalState` stores per-model thinking settings. This data is not synced to other devices. Reset thinking settings with **Set Thinking Effort**. (Legacy usage totals, price tables, and model-card caches stored in `globalState` by earlier versions are migrated once to the shared files without overwriting existing shared data.)
 - The extension does not write chat content to local storage or logs.
 
 ### Logs
@@ -220,9 +220,9 @@ The source code is available on [GitHub](https://github.com/omoshiRoyQ/chat-mode
 
 ## Build a VSIX
 
-Run `pnpm run package:verified` to run all unit tests, then package the extension and list the package contents. Packaging automatically runs `vscode:prepublish` for type checking, license and localization checks, and the production build. Each prerequisite runs once; a failure stops subsequent steps. The VSIX is written to `.tmp/chat-model-provider-for-amazon-bedrock-<version>.vsix`.
+Run `pnpm run package` to package the extension and list the package contents. Packaging automatically runs `vscode:prepublish` for type checking, license and localization checks, the production build, and all unit tests. Each prerequisite runs once; a failure stops subsequent steps. The VSIX is written to `.tmp/chat-model-provider-for-amazon-bedrock-<version>.vsix`.
 
-`pnpm run verify` runs the full checks without generating a VSIX. `pnpm run package` remains the packaging-only entry point with automatic prepublish checks; it does not run unit tests. Security review, release audit, and testing the installed VSIX remain separate. These scripts do not install or publish the extension or call Bedrock models. If a run fails, do not mistake an older VSIX for a new build.
+`pnpm run verify` runs the full checks without generating a VSIX; do not run it redundantly before `pnpm run package`. Security review, release audit, and testing the installed VSIX remain separate. These scripts do not install or publish the extension or call Bedrock models. If a run fails, do not mistake an older VSIX for a new build.
 
 ## License
 

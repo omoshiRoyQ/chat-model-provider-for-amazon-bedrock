@@ -152,13 +152,13 @@ aws bedrock list-foundation-models --profile <profile> --region <region>
 
 ## 使用量與費用
 
-Bedrock 回報的輸入／輸出 token 會依 AWS profile、模型與 inference route，累計到 Default Profile 的 VS Code 擴充功能 `globalStorage` 目錄中的共用使用量檔案；因此只有可存取同一份共用本機儲存的 Host 會累計到同一份總計，資料仍依 AWS profile 分組。每次請求的 Bedrock 輸入／輸出數量另行回報給 VS Code，供 Chat Session Info／context window 資訊使用；這與本期累計分開，也不會影響 Copilot credit 總計。排程重設時間到達時，擴充功能會自動更新狀態列和已開啟的使用量面板。可存取同一本機路徑的 Host 會使用同一份 JSON 使用量檔案；Node 內建的 SQLite 只用來協調寫入鎖，不會儲存使用量。若沒有可共用的本機路徑、鎖逾時或儲存空間無法使用，該筆使用量會略過，不會改存到 VS Code Profile，也不會排隊日後補記，因此估算可能偏低；略過該筆時不會刪除或搬移既有使用量；排程或手動重設仍照常運作。這不影響 Chat 回應、Session Info token 數或 AWS 帳單。既有的一次性 VS Code `globalState` 舊使用量遷移仍會保留；新略過的記錄不會搬移。費用是估算值，不等同 AWS 帳單；實際費用以 AWS 帳單為準。按下 **更新價格** 會下載 AWS 公開價格表以及 AWS 模型卡 上的價格表，並分別寫入同一 Default Profile `globalStorage` 目錄下的共用 JSON 檔（依 region 分組的 `shared-prices.json` 與 `shared-model-cards.json`），各自使用獨立的 SQLite 寫入鎖；任一 VS Code Profile 更新後，共用同一本機路徑的其他視窗也會即時更新顯示。若沒有可共用的本機路徑、鎖逾時或寫入失敗，價格與模型卡下載會直接回報錯誤且不會回退寫入各 Profile 的 `globalState`；既有舊版 `globalState` 價格表與模型卡快取會執行一次性遷移，且不會覆蓋共用區已有的資料。單價依序取自自訂價格、公開價格表、模型卡，所以公開價格表沒有的 GPT 模型也能估算費用；價格取自 模型卡 時，費用欄會標示 **模型卡**。三者都沒有價格的模型會顯示 **無價格資料**。
+Bedrock 回報的輸入／輸出 token 會依 AWS profile、模型與 inference route，累計到 Default Profile 的 VS Code 擴充功能 `globalStorage` 目錄中的共用使用量檔案；因此只有可存取同一份共用本機儲存的 Host 會累計到同一份總計，資料仍依 AWS profile 分組。每次請求的 Bedrock 輸入／輸出數量另行回報給 VS Code，供 Chat Session Info／context window 資訊使用；這與本期累計分開，也不會影響 Copilot credit 總計。排程重設時間到達時，擴充功能會自動更新狀態列和已開啟的使用量面板。可存取同一本機路徑的 Host 會使用同一份 JSON 使用量檔案；Node 內建的 SQLite 只用來協調寫入鎖，不會儲存使用量。若沒有可共用的本機路徑、鎖逾時或儲存空間無法使用，該筆使用量會略過，不會改存到 VS Code Profile，也不會排隊日後補記，因此估算可能偏低；略過該筆時不會刪除或搬移既有使用量；排程或手動重設仍照常運作。這不影響 Chat 回應、Session Info token 數或 AWS 帳單。既有的一次性 VS Code `globalState` 舊使用量遷移仍會保留；新略過的記錄不會搬移。費用是估算值，不等同 AWS 帳單；實際費用以 AWS 帳單為準。按下 **更新價格** 會下載 AWS 公開價格表以及 AWS 模型卡上的價格表，並分別寫入同一 Default Profile `globalStorage` 目錄下的共用 JSON 檔（依 region 分組的 `shared-prices.json` 與 `shared-model-cards.json`），各自使用獨立的 SQLite 寫入鎖；任一 VS Code Profile 更新後，共用同一本機路徑的其他視窗也會即時更新顯示。若沒有可共用的本機路徑、鎖逾時或寫入失敗，價格與模型卡下載會直接回報錯誤且不會回退寫入各 Profile 的 `globalState`；既有舊版 `globalState` 價格表與模型卡快取會執行一次性遷移，且不會覆蓋共用區已有的資料。單價依序取自自訂價格、公開價格表、模型卡，所以公開價格表沒有的 GPT 模型也能估算費用；價格取自模型卡時，費用欄會標示 **模型卡**。三者都沒有價格的模型會顯示 **無價格資料**。
 
 固定組合的請求會依底層模型與路由記錄使用量及估算費用，因此會和同路由的原始模型累計在一起。effort 可能影響 Bedrock 回報的 token 數，但不會新增另一套價格或改變費用估算方式。
 
-部分 GPT 模型在單一請求的輸入超過 272K token 時，整個請求都改用長 context 價格（依各自的 模型卡）；Claude Haiku 5.5 超過 100K token 時也一樣（依 Anthropic 價格頁，AWS 的 模型卡 沒有標示門檻）。Extension 會在記錄每個請求時，判斷輸入 token 數是否超過門檻（快取讀取與寫入也算在輸入內），超過的請求用長 context 單價計算。這個版本之前記錄的使用量一律用一般單價計算。自訂價格沒有長 context 分級，模型有長 context 請求且只有自訂價格時，費用欄會顯示 **沒有長 context 價格**。
+部分 GPT 模型在單一請求的輸入超過 272K token 時，整個請求都改用長 context 價格（依各自的模型卡）；Claude Haiku 5.5 超過 100K token 時也一樣（依 Anthropic 價格頁，AWS 的模型卡沒有標示門檻）。Extension 會在記錄每個請求時，判斷輸入 token 數是否超過門檻（快取讀取與寫入也算在輸入內），超過的請求用長 context 單價計算。這個版本之前記錄的使用量一律用一般單價計算。自訂價格沒有長 context 分級，模型有長 context 請求且只有自訂價格時，費用欄會顯示 **沒有長 context 價格**。
 
-對於 [AWS 文件](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html)列為支援 prompt caching 的 Claude 模型，extension 會在工具定義、system prompt 與最新一則訊息的結尾加上 cache point。GPT 等其他模型也可能自行回報快取讀取或寫入。使用量面板的 **輸入 token** 分成 **輸入**（未快取）、**快取讀取**、**快取寫入**三欄，相加就是總輸入，狀態列顯示的是這個總數。快取讀取與寫入分別計價。快取單價來自公開價格表或 模型卡（GPT 的快取寫入用 30 分鐘的單價）；如果價格是用舊版下載的，請再按一次 **更新價格**。模型有快取 token 但沒有快取單價時，費用欄會顯示 **沒有快取價格**，該模型的費用不計入總計。
+對於 [AWS 文件](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html)列為支援 prompt caching 的 Claude 模型，extension 會在工具定義、system prompt 與最新一則訊息的結尾加上 cache point。GPT 等其他模型也可能自行回報快取讀取或寫入。使用量面板的 **輸入 token** 分成 **輸入**（未快取）、**快取讀取**、**快取寫入**三欄，相加就是總輸入，狀態列顯示的是這個總數。快取讀取與寫入分別計價。快取單價來自公開價格表或模型卡（GPT 的快取寫入用 30 分鐘的單價）；如果價格是用舊版下載的，請再按一次 **更新價格**。模型有快取 token 但沒有快取單價時，費用欄會顯示 **沒有快取價格**，該模型的費用不計入總計。
 
 狀態列會顯示本期輸入／輸出 token；點選 token 數可開啟使用量面板。面板也可更新價格、開啟自訂價格設定和重設使用量。
 
@@ -196,8 +196,8 @@ VS Code 本身可能傳送的使用狀況與診斷資料，依 VS Code 的 `tele
 
 ### 本機儲存
 
-- Default Profile 的擴充功能 `globalStorage` 目錄中，會以共用檔案儲存使用量統計（profile 名稱、model ID、token 數與請求數）。只有可存取同一份共用本機儲存的 Host 會累計到此檔案，總計仍依 AWS profile 分組；排程重設會自動更新狀態列和已開啟的使用量面板。
-- VS Code `globalState` 儲存各模型的 thinking 設定、下載的價格表，以及從 AWS 模型卡讀取的 token 上限與價格。這些資料不會同步到其他裝置。thinking 設定可用 **設定 thinking effort** 指令重設為 Default；按下 **更新價格** 時會取代下載的價格表。
+- Default Profile 的擴充功能 `globalStorage` 目錄中，以共用 JSON 檔案儲存使用量統計（`shared-usage.json`，含 profile 名稱、model ID、token 數與請求數）、下載的區域價格表（`shared-prices.json`），以及從 AWS 模型卡讀取的 token 上限與價格快取（`shared-model-cards.json`）。只有可存取同一份共用本機儲存的 Host 會共用這些檔案，使用量總計仍依 AWS profile 分組；按下 **更新價格** 會更新價格表與模型卡快取，價格更新或排程重設時會自動更新狀態列與已開啟的使用量面板。
+- VS Code `globalState` 儲存各模型的 thinking 設定。這些資料不會同步到其他裝置，可用 **設定 thinking effort** 指令重設為 Default。（舊版曾存於 `globalState` 的使用量、價格表與模型卡快取會一次性遷移至共用檔案，不會覆蓋共用區既有資料。）
 - Extension 不會將 Chat 對話內容寫入本機儲存或紀錄。
 
 ### 紀錄
@@ -216,13 +216,13 @@ VS Code 本身可能傳送的使用狀況與診斷資料，依 VS Code 的 `tele
 - **模型呼叫遭拒**：檢查 profile 是否有 `bedrock:InvokeModelWithResponseStream`，並確認模型在所選 region／inference scope 可用；Marketplace 模型也可能需要訂閱權限。
 - **SSO 登入失效**：按 Bedrock 登入按鈕，或執行 `aws sso login --profile <profile>`，再重新送出失敗的 Chat 請求。
 - **未使用設定的網路路徑**：確認 `amazonBedrockProvider.proxyUrl` 是不含內嵌憑證的 `http://` 或 `https://` 網址。此擴充功能不會讀取 `HTTP_PROXY` 或 `HTTPS_PROXY`。
-- **完整診斷**：使用命令面板的 **顯示紀錄**；分享前請遮蔽個人資料與驗證資訊。
+- **完整診斷**：使用命令選擇區的 **顯示紀錄**；分享前請遮蔽個人資料與驗證資訊。
 
 ## 產生 VSIX
 
-執行 `pnpm run package:verified`，依序執行全部單元測試、封裝，並列出封裝內容。封裝時會自動執行 `vscode:prepublish`，完成型別檢查、授權與語系檢查及正式建置；每項前置流程只跑一次，失敗就停止後續步驟。VSIX 產生在 `.tmp/chat-model-provider-for-amazon-bedrock-<version>.vsix`。
+執行 `pnpm run package`，完成封裝並列出封裝內容。封裝時會自動執行 `vscode:prepublish`，完成型別檢查、授權與語系檢查、正式建置與全部單元測試；每項前置流程只跑一次，失敗就停止後續步驟。VSIX 產生在 `.tmp/chat-model-provider-for-amazon-bedrock-<version>.vsix`。
 
-`pnpm run verify` 是不產生 VSIX 的完整檢查；`pnpm run package` 是僅執行封裝的指令，會自動執行 prepublish，但不跑單元測試。安全審查、發布稽核與安裝後的 VSIX 驗收仍須另外完成。這些指令不安裝、不發布，也不呼叫 Bedrock 模型；執行失敗時，不要把先前留下的 VSIX 當成本次產生的 VSIX。
+`pnpm run verify` 是不產生 VSIX 的完整檢查；執行 `pnpm run package` 前不必重複跑 `verify`。安全審查、發布稽核與安裝後的 VSIX 驗收仍須另外完成。這些指令不安裝、不發布，也不呼叫 Bedrock 模型；執行失敗時，不要把先前留下的 VSIX 當成本次產生的 VSIX。
 
 ## 授權
 

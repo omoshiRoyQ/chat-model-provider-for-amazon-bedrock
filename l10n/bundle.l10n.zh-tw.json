@@ -81,7 +81,7 @@
     "Select model providers": "選取模型供應商",
     "Select providers; no selection means no models": "勾選供應商；空選取不顯示任何模型",
     "Minimum version for {0}": "{0} 的最低版本",
-    "Leave empty for no minimum. Unknown model versions remain visible. A GPT minimum also hides GPT-OSS and Safeguard.": "留空代表不限版本。未勾選供應商的舊門檻會在儲存時移除。模型版本未知時保留；設定 GPT 門檻時，GPT-OSS 與 Safeguard 也會隱藏。",
+    "Leave empty for no minimum. Unknown model versions remain visible. A GPT minimum also hides GPT-OSS and Safeguard.": "留空代表不限版本。模型版本未知時保留；設定 GPT 門檻時，GPT-OSS 與 Safeguard 也會隱藏。",
     "Enter a version such as 4.6 or 6, or leave empty.": "請輸入版本，例如 4.6 或 6；也可以留空。",
     "Save": "儲存",
     "Save model visibility": "儲存模型顯示篩選",

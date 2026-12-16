@@ -2,6 +2,11 @@
 
 [EN](CHANGELOG.md) | [JA](CHANGELOG.ja.md)
 
+## 2.1.2（2026-12-17）
+
+- 內建清單加入 GPT-6.3 Astra，套用公開的 context window、130,000 token 最大輸出、272K 長 context 門檻與 thinking effort 支援。它的 reasoning effort 不能設為 `none`，選擇 **Off** 時會改用 low effort。
+- 更新 `amazonBedrockProvider.modelPresets` 設定說明、README 的本機儲存段落與最低版本提示翻譯，使其符合目前的模型組合、共用儲存與模型顯示篩選行為。
+
 ## 2.1.1（2026-11-28）
 
 - 下載的區域價格表與 AWS 模型卡快取現在與使用量統計一併儲存在 Default Profile 的共用擴充功能儲存區，共用同一本機路徑的 VS Code Profile 只需按一次 **更新價格** 即可共用並即時更新已開啟的使用量面板。當共用儲存區或寫入鎖無法使用時，下載會直接回報錯誤，不再回退儲存到各 Profile。

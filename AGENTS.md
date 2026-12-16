@@ -21,10 +21,10 @@ VS Code extension，實作 `LanguageModelChatProvider`，把 Amazon Bedrock 模�
 ## Build, Test and Verification
 
 - 套件管理只用 pnpm，不新增 npm／yarn lock。devDependencies 用精確版本；安裝建置指令維持 `pnpm-workspace.yaml` 逐項 `allowBuilds` 核准，不擴大範圍。
-- 授權：devDependencies 沒有被 runtime 匯入；執行期相依套件依實際散布內容列入 `THIRD-PARTY-NOTICES.md`。允許清單為 MIT、ISC、BSD-2-Clause、BSD-3-Clause、Apache-2.0、0BSD，其他授權先確認。檢查腳本不能取代上游著作權與授權全文核對。
-- 建置：`pnpm run compile`（`tsc --noEmit` 後以 esbuild 輸出 `dist/extension.js`）。測試：`pnpm test`（Vitest，`test/*.test.ts`）；`typecheck` 另以 `tsconfig.test.json` 檢查測試與 Bedrock 開發腳本，保留 `Node16` 模組解析與既有嚴格旗標。
+- 授權：devDependencies 沒有被 runtime 匯入；執行期相依套件依實際散布內容列入 `THIRD-PARTY-NOTICES.md`。允許清單為 MIT、ISC、BSD-2-Clause、BSD-3-Clause、Apache-2.0、0BSD，其他授權先確認。`scripts/check-licenses.mjs` 依 `## <SPDX>` 二級標題解析區段（複合授權保留原字串不拆分），只識別區段內未縮排的 ``- `<package name>` `` 或 `### <package name> <version>`（版本可省略）；上游授權全文若含同行首結構須先核對解析結果，不可為通過檢查改寫授權原文。檢查腳本不能取代上游著作權與授權全文核對。
+- 建置：`pnpm run compile`（執行 `pnpm run typecheck` 後以 `node esbuild.mjs` 輸出 `dist/extension.js`）；`typecheck` 涵蓋 `tsc --noEmit` 與 `tsconfig.test.json`，保留 `Node16` 模組解析與既有嚴格旗標。測試：`pnpm test`（Vitest，`test/*.test.ts`）；局部測試直接接路徑（`pnpm run test test/<file>.test.ts`，不加額外 `--`），並核對輸出中的測試檔名與數量符合指定範圍。
 - 證據層級：單元測試、編譯、安裝後 VSIX 互不替代；實測與發布驗收統一以封裝 VSIX 安裝後操作確認（不維護 `.vscode/` 啟動設定或 Extension Development Host 腳本，2026-11-28 決定）。
-- VSIX：`.vscodeignore` 以白名單控制內容。`pnpm run package:verified`（全部單元測試 → package → package:ls）任一步失敗即停止；`package` 先確保 `.tmp` 目錄存在再執行 `vsce package --no-dependencies --out .tmp`，由 `vscode:prepublish` 各執行一次 typecheck、check 與 production build，不要先接 `verify` 重複檢查。`verify` 是不封裝的完整驗證，`package:ls` 只列內容；皆不取代安全／發布審查或安裝後驗收。
+- VSIX：`.vscodeignore` 以白名單控制內容。`pnpm run package` 先確保 `.tmp` 目錄存在，執行 `vsce package --no-dependencies --out .tmp`（由 `vscode:prepublish` 各執行一次 `typecheck`、`check`、`esbuild --production` 與 `pnpm test`）再執行 `vsce ls --no-dependencies`，任一步失敗即停止；封裝前不要先跑 `verify` 重複檢查。`verify` 是不封裝的完整驗證，`package:ls` 只列內容；皆不取代安全／發布審查或安裝後驗收。
 - 測試預期值來自 AWS 文件、實測的 AWS 回應或使用者決定，並在測試檔註明來源；不可用程式自己算出的結果當預期值。
 - `verify` 不可包含 `check-model-cards`、`probe-models`（後者會送計費請求，前者帶 `--profile` 時也會）。探測結果寫入 `.tmp/probe-models-results.txt`，每次覆寫、不進 Git（使用者 2026-10-21 決定）。
 - 模型能否出現在 Chat 選單、Agent 模式能否呼叫 tool，只能由使用者在 VS Code 內操作確認；回報時說明尚未驗證。
@@ -54,8 +54,8 @@ Bedrock 專屬流程在 `.agents/skills/update-catalog/`。
 
 ## Release Approval
 
-- 封裝前先確認使用者對 `/security-review` 與 `/release-audit` 的選擇（使用者執行、代理執行或略過）；回答前不封裝，略過不代表稽核通過。
-- Marketplace 發布、版本更新、三語 CHANGELOG 更新與 VSIX 安裝驗收依使用者明確要求執行；Marketplace 發布與 Git 寫入由使用者執行。不封裝用 `verify`，需 VSIX 用 `package:verified`，兩者不重複；核對 VSIX 不含 `src`、`test`、`node_modules`，失敗時不得把舊產物當成新成品。
+- 封裝前先確認使用者對安全審查與發布稽核的選擇（使用者執行、代理執行或略過）；回答前不封裝，略過不代表稽核通過。
+- Marketplace 發布、版本更新、三語 CHANGELOG 更新與 VSIX 安裝驗收依使用者明確要求執行；Marketplace 發布與 Git 寫入由使用者執行。不封裝用 `verify`，需 VSIX 用 `package`，兩者不重複；核對 VSIX 不含 `src`、`test`、`node_modules`，失敗時不得把舊產物當成新成品。
 
 ## Release Notes Format
 
@@ -80,8 +80,4 @@ Bedrock 專屬流程在 `.agents/skills/update-catalog/`。
 ## Known Pitfalls
 
 - 不要為了「讓受限模式可用」而宣告 `capabilities.untrustedWorkspaces`：Restricted Mode 下 VS Code Chat 自己封鎖所有模型（顯示「Models unavailable while in Restricted mode」），宣告 `limited` 也無法改變（2026-10-09 實測）。未宣告時 extension 在受限模式停用，屬預期行為，資安審查不必列為發現。
-- `bedrock-runtime` Native 路徑已實測可用 SSO profile：控制面 `list-inference-profiles` 與 runtime `ConverseStream` 都成功（2026-09-25，`us-west-2`）。
 - 這台電腦按 F5 時，Extension Development Host 視窗出現 `command '...' not found` 是假線索：真因是 js-debug 連 `::1:<port>` 被拒（`ECONNREFUSED`），Extension Host 60 秒後逾時，沒有任何 extension 在執行（2026-09-25 發生三次）。專案已移除 `.vscode/` 與開發 Host 腳本，統一改以封裝 VSIX 後安裝測試（2026-11-28 決定）。
-
-
-

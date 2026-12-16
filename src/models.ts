@@ -3,7 +3,7 @@
  *
  * Token limits must have a source (AWS documentation or API response) cited here; never infer them from a model name.
  * ListInferenceProfiles and ListFoundationModels do not return token limits, so all values come from AWS model cards:
- * https://docs.aws.amazon.com/bedrock/latest/userguide/<card>.html (accessed 2026-11-19).
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/<card>.html (accessed 2026-12-17).
  * The catalog is keyed by foundation model ID without an inference-profile prefix.
  * Models missing from the catalog use limits from model cards fetched at runtime (modelCardStore.ts), then conservative values.
  */
@@ -85,6 +85,9 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
     // Verified 2026-11-20 with ConverseStream (us-west-2, us.openai.gpt-6.2-astra and us.openai.gpt-6.2-sol): baseline=ok, effort=low=ok, effort=none=ValidationException.
     'openai.gpt-6.2-astra': { card: 'model-card-openai-gpt-6-2-astra', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openaiNoNone', longContextThreshold: 272_000 },
     'openai.gpt-6.2-sol': { card: 'model-card-openai-gpt-6-2-sol', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openaiNoNone', longContextThreshold: 272_000 },
+    // Verified 2026-12-17 with ConverseStream (us-west-2, us.openai.gpt-6.3-astra): baseline=ok, effort=low=ok, effort=none=ValidationException.
+    // Limits and the 272K long-context threshold come from model-card-openai-gpt-6-3-astra (accessed 2026-12-17).
+    'openai.gpt-6.3-astra': { card: 'model-card-openai-gpt-6-3-astra', contextWindow: 1_050_000, maxOutputTokens: 130_000, thinking: 'openaiNoNone', longContextThreshold: 272_000 },
     'openai.gpt-oss-120b-1:0': { card: 'model-card-openai-gpt-oss-120b', contextWindow: 128 * K, maxOutputTokens: 16 * K, thinking: 'openai' },
     'openai.gpt-oss-20b-1:0': { card: 'model-card-openai-gpt-oss-20b', contextWindow: 128 * K, maxOutputTokens: 16 * K, thinking: 'openai' },
     'openai.gpt-oss-safeguard-120b': { card: 'model-card-openai-gpt-oss-safeguard-120b', contextWindow: 128 * K, maxOutputTokens: 16 * K, thinking: 'openai' },

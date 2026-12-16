@@ -120,6 +120,25 @@ describe('resolveModels', () => {
         }
     });
 
+    it('uses the verified GPT-6.3 Astra catalog limits, thinking format, and minimum versions', () => {
+        // Limits and long-context threshold: AWS model card accessed 2026-12-17; thinking: ConverseStream probe on 2026-12-17 (us-west-2, us.openai.gpt-6.3-astra).
+        const baseId = 'openai.gpt-6.3-astra';
+        const result = resolveModels([profile(`us.${baseId}`)], [foundation(baseId, 'GPT-6.3 Astra')], 'geo', true).models[0];
+        expect(result).toMatchObject({
+            contextWindow: 1_050_000,
+            maxOutputTokens: 130_000,
+            maxOutputSourced: true,
+            longContextThreshold: 272_000,
+            thinking: 'openaiNoNone',
+        });
+        for (const gpt of ['6', '6.3']) {
+            const policy = parseModelVisibility({ mode: 'selected', providers: ['openai'], minimumVersions: { gpt } }).value;
+            expect(modelVisibility(baseId, policy).visible).toBe(true);
+        }
+        const higherPolicy = parseModelVisibility({ mode: 'selected', providers: ['openai'], minimumVersions: { gpt: '6.4' } }).value;
+        expect(modelVisibility(baseId, higherPolicy).visible).toBe(false);
+    });
+
     it('uses the verified GPT-6.1 Terra catalog limits and accepts effort none', () => {
         // Limits and long-context threshold: AWS model card accessed 2026-11-23; ConverseStream probe on 2026-11-23 (us-west-2, global profile) accepted effort=none.
         const baseId = 'openai.gpt-6.1-terra';
