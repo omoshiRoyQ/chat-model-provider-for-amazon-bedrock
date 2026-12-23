@@ -2,6 +2,12 @@
 
 [EN](CHANGELOG.md) | [TW](CHANGELOG.zh-tw.md)
 
+## 2.2.0（2026-12-24）
+
+- 内蔵リストに Claude Sonnet 5.6 を追加し、公開済みの 1M context window、128K の最大出力、prompt caching、adaptive thinking 対応を適用しました。thinking をオフにできないため、**Off** を選ぶと low effort を使用します。
+- 内蔵リストにないモデルでも、バックグラウンドまたは **価格を更新** の直後に、AWS 公開のモデルカードとプロンプトキャッシュ一覧から prompt caching とモデルカードに明記された Claude adaptive thinking を自動で適用するようになり、新バージョンの公開を待つ必要がなくなりました。`docs.aws.amazon.com` への HTTPS GET が 1 件増えますが、リクエストにアカウント情報や認証情報は含まれません。モデルカードに thinking 形式の記載がないモデルには、引き続き thinking の選択肢を表示しません。
+- 新しい Yes／No 表記に合わせて AWS モデルカードの解析を更新し、実測済みモデル（Claude Sonnet 5.6、Amazon Ergo 1.0、Kimi K3.1、最近の GPT モデルを含む）のツール・画像対応結果を反映しました。
+
 ## 2.1.2（2026-12-17）
 
 - 内蔵リストに GPT-6.3 Astra を追加し、公開済みの context window、130,000 token の最大出力、272K のロングコンテキストしきい値、thinking effort 対応を適用しました。reasoning effort を `none` にできないため、**Off** を選ぶと low effort を使用します。

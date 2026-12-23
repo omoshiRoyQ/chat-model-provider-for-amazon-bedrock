@@ -4,6 +4,7 @@
  * Page layout verified on 2026-10-01 against the markdown versions of the Claude, GPT, and Llama model cards.
  */
 
+import type { ThinkingStyle } from './models';
 import type { ModelPrice, RoutePrices, TokenPrice } from './pricing';
 
 export const MODEL_CARD_BASE_URL = 'https://docs.aws.amazon.com/bedrock/latest/userguide/';
@@ -19,6 +20,8 @@ export interface ModelCard {
     readonly textOutput: boolean;
     /** Whether bedrock-runtime lists the Converse API; undefined when the page has no API table. */
     readonly converse?: boolean;
+    /** Thinking format conservatively parsed from Anthropic model cards; undefined when unspecified or ambiguous. */
+    readonly thinking?: ThinkingStyle;
     /** Input tokens above which long-context prices apply to the whole request (from the Pricing section). */
     readonly longContextThreshold?: number;
     /** Standard-tier commercial prices from the Pricing section; undefined when the card has no price table. */
@@ -40,8 +43,10 @@ export function modelCardUrl(card: string): string {
 export const PROMPT_CACHING_URL = `${MODEL_CARD_BASE_URL}prompt-caching.md`;
 
 /**
- * Model IDs in the explicit prompt caching table whose checkpoint fields include Converse `messages` (layout verified 2026-10-04).
- * GPT-5.6 rows accept checkpoints only through the Responses API, so they are excluded. Undefined when the table is not found.
+ * Model IDs in the explicit prompt caching table whose checkpoint fields include all three Converse positions
+ * (`system`, `messages`, and `tools`) used by `addCachePoints` (layout verified 2026-12-24).
+ * Responses-only GPT rows and partial-field models (such as Nova without `tools` or Ergo without `messages`) are excluded.
+ * Undefined when the table is not found.
  */
 export function converseCacheModelIds(markdown: string): string[] | undefined {
     const lines = markdown.split(/\r?\n/);
@@ -52,9 +57,11 @@ export function converseCacheModelIds(markdown: string): string[] | undefined {
     const { header, rows } = caching;
     const idColumn = header.indexOf('Model ID');
     const fieldsColumn = header.findIndex((h) => h.startsWith('Fields that accept'));
-    return rows.flatMap((row) => (
-        row[fieldsColumn]?.includes('`messages`') && MODEL_ID.test(row[idColumn] ?? '') ? [row[idColumn]] : []
-    ));
+    return rows.flatMap((row) => {
+        const fields = row[fieldsColumn] ?? '';
+        const id = row[idColumn] ?? '';
+        return fields.includes('`system`') && fields.includes('`messages`') && fields.includes('`tools`') && MODEL_ID.test(id) ? [id] : [];
+    });
 }
 
 /** Parses values such as "1M tokens", "128K", or "1,050,000 tokens"; K and M are decimal, matching the catalog. */
@@ -109,10 +116,10 @@ function ids(cell: string | undefined, stripPrefix: boolean): string[] {
 }
 
 function converseSupport(lines: readonly string[]): boolean | undefined {
-    // Most vendors: the modality table has an API column whose rows read "<icon> Converse".
+    // Most vendors: the modality table has an API column whose rows read "<icon> Converse" or "<icon> Converse — Yes/No".
     const modalities = table(lines, (header) => header.includes('Output Modalities'));
     const apiColumn = modalities?.header.findIndex((h) => h.includes('APIs supported')) ?? -1;
-    const listed = modalities?.rows.map((r) => r[apiColumn] ?? '').find((c) => /\)\s*Converse$/.test(c));
+    const listed = modalities?.rows.map((r) => r[apiColumn] ?? '').find((c) => /\)\s*Converse(?:\s+[—–-]\s+(?:Yes|No))?$/.test(c));
     if (listed) {
         return listed.includes('icon-yes.png');
     }
@@ -123,13 +130,46 @@ function converseSupport(lines: readonly string[]): boolean | undefined {
     return cell ? cell.includes('icon-yes.png') : undefined;
 }
 
+function clauseHasDisabledFollowedBy(clauses: readonly string[], pattern: RegExp): boolean {
+    for (const clause of clauses) {
+        const disabled = /\bdisabled\b/i.exec(clause);
+        if (disabled && pattern.test(clause.slice(disabled.index + disabled[0].length))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Conservatively parses Claude adaptive thinking support from a model card's `**Reasoning:**` line.
+ * Only Anthropic cards mentioning adaptive thinking with an explicit same-clause statement on whether it can be disabled
+ * are classified; plain `Supported` lines (older extended thinking) and other vendors return undefined.
+ */
+function parseReasoningThinking(markdown: string, runtimeIds: readonly string[]): ThinkingStyle | undefined {
+    if (!runtimeIds.some((id) => id.startsWith('anthropic.'))) {
+        return undefined;
+    }
+    const line = /\*\*Reasoning:\*\*\s*([^\n]+)/.exec(markdown)?.[1];
+    if (!line || !/\badaptive thinking\b/i.test(line)) {
+        return undefined;
+    }
+    const clauses = line.split(';');
+    if (/\bcannot be disabled\b|\balways on\b/i.test(line) || clauseHasDisabledFollowedBy(clauses, /\bnot supported\b/i)) {
+        return 'adaptiveAlways';
+    }
+    if (/\boff by default\b|\bcan be turned off\b|\bcan be disabled\b/i.test(line) || clauseHasDisabledFollowedBy(clauses, /\baccepted\b/i)) {
+        return 'adaptive';
+    }
+    return undefined;
+}
+
 export function parseModelCard(card: string, markdown: string): ModelCard {
     const lines = markdown.split(/\r?\n/);
     const { pricing, longContextThreshold } = parseCardPricing(markdown);
 
     const modalities = table(lines, (header) => header.includes('Output Modalities'));
     const outputColumn = modalities?.header.indexOf('Output Modalities') ?? -1;
-    const textOutput = modalities?.rows.some((r) => /icon-yes\.png\)\s*Text$/.test(r[outputColumn] ?? '')) ?? false;
+    const textOutput = modalities?.rows.some((r) => /icon-yes\.png\)\s*Text(?:\s+[—–-]\s+Yes)?$/.test(r[outputColumn] ?? '')) ?? false;
 
     const access = table(lines, (header) => header.includes('Model ID'));
     const runtimeIds = new Set<string>();
@@ -142,13 +182,17 @@ export function parseModelCard(card: string, markdown: string): ModelCard {
         }
     }
 
+    const runtimeIdList = [...runtimeIds];
+    const thinking = parseReasoningThinking(markdown, runtimeIdList);
+
     return {
         card,
-        runtimeIds: [...runtimeIds],
+        runtimeIds: runtimeIdList,
         contextWindow: detail(markdown, 'Context window'),
         maxOutputTokens: detail(markdown, 'Max output tokens'),
         textOutput,
         converse: converseSupport(lines),
+        ...(thinking ? { thinking } : {}),
         ...(pricing ? { pricing } : {}),
         ...(longContextThreshold !== undefined ? { longContextThreshold } : {}),
     };

@@ -3,7 +3,7 @@
  *
  * Token limits must have a source (AWS documentation or API response) cited here; never infer them from a model name.
  * ListInferenceProfiles and ListFoundationModels do not return token limits, so all values come from AWS model cards:
- * https://docs.aws.amazon.com/bedrock/latest/userguide/<card>.html (accessed 2026-12-17).
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/<card>.html (accessed 2026-12-22).
  * The catalog is keyed by foundation model ID without an inference-profile prefix.
  * Models missing from the catalog use limits from model cards fetched at runtime (modelCardStore.ts), then conservative values.
  */
@@ -53,6 +53,8 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
     'anthropic.claude-sonnet-5': { card: 'model-card-anthropic-claude-sonnet-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true },
     // Verified by the user on 2026-10-01: thinking cannot be turned off.
     'anthropic.claude-sonnet-5-5': { card: 'model-card-anthropic-claude-sonnet-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
+    // Verified 2026-12-22 with ConverseStream (us-west-2, us.anthropic.claude-sonnet-5-6): baseline=ok, adaptive=ok, disabled=ValidationException.
+    'anthropic.claude-sonnet-5-6': { card: 'model-card-anthropic-claude-sonnet-5-6', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
     'anthropic.claude-opus-4-1-20250805-v1:0': { card: 'model-card-anthropic-claude-opus-4-1', contextWindow: 200 * K, maxOutputTokens: 32 * K, thinking: 'extended' },
     'anthropic.claude-opus-4-5-20251101-v1:0': { card: 'model-card-anthropic-claude-opus-4-5', contextWindow: 200 * K, maxOutputTokens: 64 * K, thinking: 'extended', promptCache: true },
     'anthropic.claude-opus-4-6-v1': { card: 'model-card-anthropic-claude-opus-4-6', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true },
@@ -125,6 +127,14 @@ export const PROBED_CAPABILITIES: Readonly<Record<string, ProbedCapabilities>> =
     'meta.llama3-2-1b-instruct-v1:0': { unsupported: 'retired' }, // ResourceNotFoundException: This model version has reached the end of its life.
     'meta.llama3-2-3b-instruct-v1:0': { unsupported: 'retired' }, // ResourceNotFoundException: This model version has reached the end of its life.
     'meta.llama3-2-90b-instruct-v1:0': { unsupported: 'retired' }, // ResourceNotFoundException: This model version has reached the end of its life.
+    // Probed 2026-12-22 with ConverseStream (us-west-2, maxTokens=16)
+    'amazon.ergo-1.0': { tools: true, image: false }, // This model doesn't support the image content block that you provided. Update the content block and try again.
+    'anthropic.claude-sonnet-5-6': { tools: true, image: true },
+    'moonshotai.kimi-k3.1': { tools: true, image: true },
+    'openai.gpt-6.1-terra': { tools: true, image: true },
+    'openai.gpt-6.2-astra': { tools: true, image: true },
+    'openai.gpt-6.2-sol': { tools: true, image: true },
+    'openai.gpt-6.3-astra': { tools: true, image: true },
     // Probed 2026-10-10 with ConverseStream (us-west-2, maxTokens=16); image result for Gemma 3 is valid (the maxTokens=1 run misjudged it).
     'google.gemma-3-12b-it': { tools: true, image: true },
     'google.gemma-3-27b-it': { tools: true, image: true },
@@ -254,18 +264,19 @@ export interface ResolvedModel {
      * True when neither is available (user decision): Bedrock rejects unsupported images with an explicit error.
      */
     readonly imageInput: boolean;
-    /** Whether the provider adds Converse cachePoint blocks; only true for catalog entries marked promptCache. */
+    /** Whether the provider adds Converse cachePoint blocks; true for catalog entries marked promptCache or uncataloged models listed in prompt-caching.html. */
     readonly promptCache: boolean;
     /** From the catalog, or the model card for models missing from it; undefined means no long-context pricing tier. */
     readonly longContextThreshold?: number;
 }
 
-/** Token limits parsed from an AWS model card at runtime. */
+/** Token limits and capabilities parsed from an AWS model card at runtime. */
 export interface CardLimits {
     readonly card: string;
     readonly contextWindow?: number;
     readonly maxOutputTokens?: number;
     readonly converse?: boolean;
+    readonly thinking?: ThinkingStyle;
     readonly longContextThreshold?: number;
 }
 
@@ -310,6 +321,7 @@ export function resolveModels(
     cardLimits: ReadonlyMap<string, CardLimits> = new Map(),
     probed: Readonly<Record<string, ProbedCapabilities>> = PROBED_CAPABILITIES,
     isVisible?: (baseId: string) => boolean,
+    promptCacheIds: ReadonlySet<string> = new Set(),
 ): ResolveResult {
     const notes: string[] = [];
     const unknownIds: string[] = [];
@@ -389,13 +401,18 @@ export function resolveModels(
         const source = entry ?? card;
         const contextWindow = source?.contextWindow ?? CONSERVATIVE_CONTEXT_WINDOW;
         const maxOutputTokens = source?.maxOutputTokens ?? CONSERVATIVE_MAX_OUTPUT;
+        const thinking = entry?.thinking ?? card?.thinking ?? 'none';
+        const promptCache = entry ? (entry.promptCache ?? false) : promptCacheIds.has(baseId);
         if (!source) {
             unknownIds.push(baseId);
-            notes.push(`No catalog entry or model card found for ${baseId}; using conservative limits context=${contextWindow}, maxOutput=${maxOutputTokens}, and omitting thinking parameters`);
+            if (promptCache) {
+                usesModelCards = true;
+            }
+            notes.push(`No catalog entry or model card found for ${baseId}; using conservative limits context=${contextWindow}, maxOutput=${maxOutputTokens}, thinking=${thinking}, promptCache=${promptCache}`);
         } else {
             if (!entry) {
                 usesModelCards = true;
-                notes.push(`${baseId} is not in the catalog; using limits from AWS model card ${source.card} (context=${contextWindow}, maxOutput=${maxOutputTokens}) and omitting thinking parameters`);
+                notes.push(`${baseId} is not in the catalog; using AWS model card ${source.card} (context=${contextWindow}, maxOutput=${maxOutputTokens}, thinking=${thinking}, promptCache=${promptCache})`);
             }
             if (source.contextWindow === undefined || source.maxOutputTokens === undefined) {
                 notes.push(`Model card ${source.card} for ${baseId} does not specify ${source.contextWindow === undefined ? 'context window' : 'max output'}; using a conservative value for that field`);
@@ -409,9 +426,9 @@ export function resolveModels(
             contextWindow,
             maxOutputTokens,
             maxOutputSourced: source?.maxOutputTokens !== undefined,
-            thinking: entry?.thinking ?? 'none',
+            thinking,
             imageInput: probe?.image ?? foundation?.imageInput ?? true,
-            promptCache: entry?.promptCache ?? false,
+            promptCache,
             longContextThreshold: source?.longContextThreshold,
         });
     }

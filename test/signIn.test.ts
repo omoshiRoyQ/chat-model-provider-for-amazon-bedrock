@@ -72,7 +72,7 @@ describe('redactSignInOutput', () => {
     });
 
     // Device-authorization output format from https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html (code is the docs' sample).
-    it('遮蔽裝置授權的一次性代碼，保留提示文字', () => {
+    it('遮蔽裝置授權碼，保留提示文字', () => {
         expect(redactSignInOutput('QCFK-N451')).toBe('[code redacted]');
         expect(redactSignInOutput('Then enter the code:')).toBe('Then enter the code:');
     });

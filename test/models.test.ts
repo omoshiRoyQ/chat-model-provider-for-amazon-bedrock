@@ -159,6 +159,21 @@ describe('resolveModels', () => {
         expect(result.promptCache).toBe(false);
     });
 
+    it('uses the verified Claude Sonnet 5.6 catalog limits, prompt caching, thinking format, and image support', () => {
+        // Limits: AWS model card accessed 2026-12-22; prompt caching: AWS prompt-caching.html;
+        // ConverseStream probes on 2026-12-22 (us-west-2, us.anthropic.claude-sonnet-5-6): adaptive=ok, disabled=ValidationException, tools=true, image=true.
+        const baseId = 'anthropic.claude-sonnet-5-6';
+        const result = resolveModels([profile(`us.${baseId}`)], [foundation(baseId, 'Claude Sonnet 5.6')], 'geo', true).models[0];
+        expect(result).toMatchObject({
+            contextWindow: 1_000_000,
+            maxOutputTokens: 128_000,
+            maxOutputSourced: true,
+            thinking: 'adaptiveAlways',
+            promptCache: true,
+            imageInput: true,
+        });
+    });
+
     it('模型卡寫明不支援 Native 的模型不列出（GPT - 5.4）', () => {
         const r = resolveModels(profiles, foundations, 'geo', true);
         expect(ids(r)).not.toContain('us.openai.gpt-5.4');
@@ -195,9 +210,53 @@ describe('resolveModels', () => {
     });
 
     it('資料表有的模型優先用資料表，不用 model card', () => {
-        const cards = new Map([[OPUS_55, { card: 'model-card-other', contextWindow: 8_000, maxOutputTokens: 1_000 }]]);
-        const opus = resolveModels(profiles, foundations, 'geo', true, cards).models.find((m) => m.baseId === OPUS_55);
-        expect(opus).toMatchObject({ contextWindow: 1_000_000, maxOutputTokens: 128_000, thinking: 'adaptiveAlways' });
+        const sonnet45 = 'anthropic.claude-sonnet-4-5-20250929-v1:0';
+        const cards = new Map([[OPUS_55, { card: 'model-card-other', contextWindow: 8_000, maxOutputTokens: 1_000, thinking: 'adaptive' as const }]]);
+        const r = resolveModels(
+            [...profiles, profile(`us.${sonnet45}`)],
+            [...foundations, foundation(sonnet45, 'Claude Sonnet 4.5')],
+            'geo',
+            true,
+            cards,
+            undefined,
+            undefined,
+            new Set([sonnet45]),
+        );
+        expect(r.models.find((m) => m.baseId === OPUS_55)).toMatchObject({ contextWindow: 1_000_000, maxOutputTokens: 128_000, thinking: 'adaptiveAlways' });
+        expect(r.models.find((m) => m.baseId === sonnet45)?.promptCache).toBe(false);
+    });
+
+    it('uses runtime model-card thinking and prompt-caching data for uncataloged models', () => {
+        const futureClaude = 'anthropic.claude-sonnet-5-7';
+        const cacheOnly = 'anthropic.claude-haiku-5-6';
+        const cards = new Map([
+            [futureClaude, { card: 'model-card-anthropic-claude-sonnet-5-7', contextWindow: 1_000_000, maxOutputTokens: 128_000, thinking: 'adaptiveAlways' as const }],
+        ]);
+        const r = resolveModels(
+            [profile(`us.${futureClaude}`), profile(`us.${cacheOnly}`)],
+            [foundation(futureClaude, 'Claude Sonnet 5.7'), foundation(cacheOnly, 'Claude Haiku 5.6')],
+            'geo',
+            true,
+            cards,
+            {},
+            undefined,
+            new Set([futureClaude, cacheOnly]),
+        );
+        expect(r.models.find((m) => m.baseId === futureClaude)).toMatchObject({
+            contextWindow: 1_000_000,
+            maxOutputTokens: 128_000,
+            thinking: 'adaptiveAlways',
+            promptCache: true,
+        });
+        expect(r.models.find((m) => m.baseId === cacheOnly)).toMatchObject({
+            contextWindow: 128_000,
+            maxOutputTokens: 4_096,
+            thinking: 'none',
+            promptCache: true,
+        });
+        // Models missing a card still stay in unknownIds so background download fetches their limits.
+        expect(r.unknownIds).toEqual([cacheOnly]);
+        expect(r.usesModelCards).toBe(true);
     });
 
     it('找不到 foundation model 時：名稱改用去掉地區字樣的 profile 名稱，並視為支援圖片輸入', () => {

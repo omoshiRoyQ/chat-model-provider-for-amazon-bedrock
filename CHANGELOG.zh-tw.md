@@ -2,6 +2,12 @@
 
 [EN](CHANGELOG.md) | [JA](CHANGELOG.ja.md)
 
+## 2.2.0（2026-12-24）
+
+- 內建清單加入 Claude Sonnet 5.6，套用公開的 1M context window、128K 最大輸出、prompt caching 與 adaptive thinking 支援。它的 thinking 無法關閉，選擇 **Off** 時會改用 low effort。
+- 尚未收錄於內建清單的模型，現在會在背景或按下 **更新價格** 後，依 AWS 公開的模型卡與 prompt caching 頁面自動啟用 prompt caching 與模型卡載明的 Claude adaptive thinking，不必等新版本發布。這會多一個對 `docs.aws.amazon.com` 的 HTTPS GET，請求不含帳號資訊或憑證；模型卡沒有載明 thinking 格式的模型仍不提供 thinking 選項。
+- 更新 AWS 模型卡解析以相容新版表格的 Yes／No 標記，並補齊最新實測模型的工具與圖片支援結果（含 Claude Sonnet 5.6、Amazon Ergo 1.0、Kimi K3.1 與近期 GPT 模型）。
+
 ## 2.1.2（2026-12-17）
 
 - 內建清單加入 GPT-6.3 Astra，套用公開的 context window、130,000 token 最大輸出、272K 長 context 門檻與 thinking effort 支援。它的 reasoning effort 不能設為 `none`，選擇 **Off** 時會改用 low effort。

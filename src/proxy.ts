@@ -56,8 +56,11 @@ export interface AwsRequestHandler {
  */
 class Http1AwsRequestHandler implements AwsRequestHandler {
     readonly metadata = { handlerProtocol: 'http/1.1' } as const;
+    private readonly httpsAgent: https.Agent;
 
-    constructor(private readonly httpsAgent: https.Agent) { }
+    constructor(httpsAgent: https.Agent) {
+        this.httpsAgent = httpsAgent;
+    }
 
     destroy(): void {
         this.httpsAgent.destroy();
@@ -329,6 +332,9 @@ export interface ProxyTlsOptions {
  */
 export class ConnectProxyHttpsAgent extends https.Agent {
     private readonly pending = new Set<() => void>();
+    private readonly proxy: ParsedProxyUrl;
+    private readonly tlsOptions?: ProxyTlsOptions;
+    private readonly connectTimeoutMs: number;
 
     override destroy(): void {
         for (const cancel of this.pending) {
@@ -338,11 +344,14 @@ export class ConnectProxyHttpsAgent extends https.Agent {
     }
 
     constructor(
-        private readonly proxy: ParsedProxyUrl,
-        private readonly tlsOptions?: ProxyTlsOptions,
-        private readonly connectTimeoutMs = CONNECT_TIMEOUT_MS,
+        proxy: ParsedProxyUrl,
+        tlsOptions?: ProxyTlsOptions,
+        connectTimeoutMs = CONNECT_TIMEOUT_MS,
     ) {
         super({ keepAlive: true, maxSockets: 50 });
+        this.proxy = proxy;
+        this.tlsOptions = tlsOptions;
+        this.connectTimeoutMs = connectTimeoutMs;
     }
 
     // Returning `null` (typed via cast) instructs Node's `http.Agent.createSocket` to wait for the async `callback(err, tlsSocket)`.

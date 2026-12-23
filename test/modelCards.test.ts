@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as vscode from 'vscode';
 import { ModelCardStore } from '../src/modelCardStore';
-import { converseCacheModelIds, MODEL_CARD_INDEX_URL, modelCardNames, modelCardUrl, parseCardPricing, parseModelCard, parseTokenCount } from '../src/modelCards';
+import { converseCacheModelIds, MODEL_CARD_INDEX_URL, modelCardNames, modelCardUrl, parseCardPricing, parseModelCard, parseTokenCount, PROMPT_CACHING_URL } from '../src/modelCards';
 import * as proxy from '../src/proxy';
-import { FileSharedModelCardBacking, MODEL_CARD_MIGRATION_MARKER_KEY } from '../src/sharedStorage';
+import { FileSharedModelCardBacking, MODEL_CARD_MIGRATION_MARKER_KEY, SHARED_MODEL_CARDS_FILE } from '../src/sharedStorage';
 
 /**
  * Fixtures are excerpts of the markdown versions of AWS model cards and the user-guide index, fetched on 2026-10-01
@@ -173,8 +173,71 @@ describe('parseModelCard', () => {
         });
     });
 
+    it('reads Yes/No suffixes added to modality and API cells (observed 2026-12-22)', () => {
+        const modern = `
++ **Context window:** 1M tokens
++ **Max output tokens:** 64K
+
+| **Input Modalities** | **Output Modalities** | **[APIs supported](apis.html)** | **[Endpoints supported](endpoints.html)** | 
+| --- | --- | --- | --- | 
+| ${YES} Text — Yes | ${YES} Text — Yes | ${YES} Converse — Yes | ${YES} bedrock-runtime — Yes | 
+
+| **Endpoint** | **Model ID** | **In-Region endpoint URL** | **Geo inference ID** | **Global inference ID** | 
+| --- | --- | --- | --- | --- | 
+| bedrock-runtime | amazon.nova-2-lite-v1:0 | https://bedrock-runtime.{region}.amazonaws.com | us.amazon.nova-2-lite-v1:0 | global.amazon.nova-2-lite-v1:0 | 
+`;
+        expect(parseModelCard('model-card-amazon-nova-2-lite', modern)).toEqual({
+            card: 'model-card-amazon-nova-2-lite',
+            runtimeIds: ['amazon.nova-2-lite-v1:0'],
+            contextWindow: 1_000_000,
+            maxOutputTokens: 64_000,
+            textOutput: true,
+            converse: true,
+        });
+        expect(parseModelCard('model-card-amazon-nova-2-sonic', modern.replace(`${YES} Converse — Yes`, `${NO} Converse — No`))).toMatchObject({
+            textOutput: true,
+            converse: false,
+        });
+    });
+
     it('missing fields stay undefined', () => {
         expect(parseModelCard('model-card-x', 'no tables here')).toEqual({ card: 'model-card-x', runtimeIds: [], contextWindow: undefined, maxOutputTokens: undefined, textOutput: false });
+    });
+
+    it('conservatively parses Anthropic adaptive thinking styles from model cards without guessing other vendors', () => {
+        const claudeCard = (reasoning: string, id = 'anthropic.claude-next') => `
++ **Context window:** 1M tokens
++ **Max output tokens:** 128K
++ **Reasoning:** ${reasoning}
+
+| **Endpoint** | **Model ID** | **In-Region endpoint URL** | **Geo inference ID** | **Global inference ID** |
+| --- | --- | --- | --- | --- |
+| bedrock-runtime | ${id} | N/A | us.${id} | global.${id} |
+`;
+        // Exact AWS model-card phrasing observed on 2026-12-24:
+        // Opus 4.7 mentions both `"disabled"` accepted and `budget_tokens` not supported in separate semicolon clauses.
+        expect(parseModelCard('model-card-opus-4-7', claudeCard(
+            'Supported (off by default; set `thinking.type: "adaptive"` to turn on adaptive thinking; `"disabled"` is also accepted; manual extended thinking with `budget_tokens` is not supported)',
+        )).thinking).toBe('adaptive');
+        expect(parseModelCard('model-card-haiku-5-5', claudeCard(
+            'Supported (adaptive thinking is on by default and can be turned off; effort level configurable — low, medium, high, xhigh, max; default: medium)',
+        )).thinking).toBe('adaptive');
+        expect(parseModelCard('model-card-sonnet-5-5', claudeCard(
+            'Supported (adaptive thinking is on by default; `thinking.type: "disabled"` is not supported, so use `"between_tools"` to turn off up-front thinking)',
+        )).thinking).toBe('adaptiveAlways');
+        expect(parseModelCard('model-card-sonnet-5-6', claudeCard(
+            'Supported (adaptive thinking is always on and cannot be disabled; effort level configurable — low, medium, high, xhigh, max; default: medium)',
+        )).thinking).toBe('adaptiveAlways');
+        // Plain Supported (extended thinking) and non-Anthropic cards stay undefined.
+        expect(parseModelCard('model-card-haiku-4-5', claudeCard('Supported')).thinking).toBeUndefined();
+        expect(parseModelCard('model-card-other', claudeCard(
+            'Supported (adaptive thinking is always on and cannot be disabled)',
+            'vendor.other-model',
+        )).thinking).toBeUndefined();
+        // Repeated `disabled` without a matching keyword in the same clause must stay linear-time.
+        const start = performance.now();
+        expect(parseModelCard('model-card-repeat', claudeCard(`Supported (adaptive thinking; ${'disabled '.repeat(4_000)})`)).thinking).toBeUndefined();
+        expect(performance.now() - start).toBeLessThan(100);
     });
 });
 
@@ -379,7 +442,7 @@ describe('modelCardNames', () => {
     });
 });
 
-/** Excerpt of prompt-caching.md fetched on 2026-10-04. */
+/** Excerpt of prompt-caching.md fetched on 2026-12-22. */
 const PROMPT_CACHING = `
 ## Supported models, Regions, and explicit caching limits
 
@@ -388,12 +451,14 @@ const PROMPT_CACHING = `
 | Claude Sonnet 5.5 | anthropic.claude-sonnet-5-5 | Generally Available | 512 | 4 | 5 minutes, 1 hour | \`system\`, \`messages\`, and \`tools\` | 
 | Claude Haiku 4.5 | anthropic.claude-haiku-4-5-20251001-v1:0 | Generally Available | 4,096 | 4 | 5 minutes, 1 hour | \`system\`, \`messages\`, and \`tools\` | 
 | GPT-5.6 Sol | openai.gpt-5.6-sol | Generally Available | 1,024 | 4 | 30 minutes | \`prompt_cache_breakpoint\` on \`input_text\`, \`input_image\`, and \`input_file\` blocks (Responses API) | 
+| Nova 2 Lite | amazon.nova-2-lite-v1:0 | Generally Available | 1K\\* | 4 | 5 minutes | \`system\` and \`messages\` | 
+| Amazon Ergo-1.0 | amazon.ergo-1.0 | Generally Available | 1,024 | 4 | 30 minutes | \`system\` and \`tools\` | 
 
 To use the 1-hour TTL option ...
 `;
 
 describe('converseCacheModelIds', () => {
-    it('lists models whose checkpoints are accepted in Converse messages; Responses-only GPT rows are skipped', () => {
+    it('lists only models supporting all three Converse checkpoint fields (system, messages, tools); GPT, Nova, and Ergo are skipped', () => {
         expect(converseCacheModelIds(PROMPT_CACHING)).toEqual(['anthropic.claude-sonnet-5-5', 'anthropic.claude-haiku-4-5-20251001-v1:0']);
     });
 
@@ -438,6 +503,7 @@ describe('ModelCardStore', () => {
     };
     const pages: Record<string, string> = {
         [MODEL_CARD_INDEX_URL]: INDEX,
+        [PROMPT_CACHING_URL]: PROMPT_CACHING,
         [modelCardUrl('model-card-anthropic-claude-haiku-4-5')]: HAIKU_45,
         [modelCardUrl('model-card-meta-llama-3-3-70b-instruct')]: LLAMA_33,
     };
@@ -458,21 +524,25 @@ describe('ModelCardStore', () => {
         for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
     });
 
-    it('fetches the index and cards, then answers from the cache', async () => {
+    it('fetches the index, prompt-caching table, and cards, then answers from the cache', async () => {
         const fetchMock = stubFetch();
         const store = new ModelCardStore(memento(), backing());
         expect(store.limits().size).toBe(0);
+        expect(store.promptCacheIds().size).toBe(0);
         expect(store.needsRefresh([LLAMA], 0)).toBe(true);
 
         await expect(store.refresh([LLAMA], 1_000)).resolves.toEqual({ fetched: 2, failed: [] });
-        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(fetchMock).toHaveBeenCalledTimes(4);
         expect(store.limits().get(LLAMA)).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 4_000 });
+        expect(store.promptCacheIds().has('anthropic.claude-sonnet-5-5')).toBe(true);
+        expect(store.promptCacheIds().has('amazon.nova-2-lite-v1:0')).toBe(false);
         expect(store.needsRefresh([LLAMA], 2_000)).toBe(false);
         expect(store.needsRefresh([LLAMA, 'vendor.new-model'], 2_000)).toBe(true);
 
         fetchMock.mockClear();
         await store.refresh([LLAMA, 'vendor.new-model'], 3_000);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        // Reuses cached model cards, but refreshes the index and prompt-caching page for the new model.
+        expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('a failed page is retried on the next model-list load', async () => {
@@ -482,6 +552,18 @@ describe('ModelCardStore', () => {
         expect(result.failed).toEqual(['model-card-meta-llama-3-3-70b-instruct']);
         expect(store.limits().has(LLAMA)).toBe(false);
         expect(store.needsRefresh([LLAMA], 2_000)).toBe(true);
+    });
+
+    it('keeps previous promptCacheIds when prompt-caching.md fails to download, and marks it failed for retry', async () => {
+        const store = new ModelCardStore(memento(), backing());
+        stubFetch();
+        await store.refresh([LLAMA], 1_000);
+        expect(store.promptCacheIds().has('anthropic.claude-sonnet-5-5')).toBe(true);
+
+        stubFetch([PROMPT_CACHING_URL]);
+        await expect(store.refresh([], 2_000, true)).resolves.toEqual({ fetched: 2, failed: ['prompt-caching'] });
+        expect(store.promptCacheIds().has('anthropic.claude-sonnet-5-5')).toBe(true);
+        expect(store.needsRefresh([LLAMA], 3_000)).toBe(true);
     });
 
     it('throws when the index cannot be read', async () => {
@@ -521,9 +603,29 @@ describe('ModelCardStore', () => {
         await cards.refresh([LLAMA], 2_000);
         fetchMock.mockClear();
         await expect(cards.refresh([], 3_000, true, 'http://proxy.example:8080')).resolves.toEqual({ fetched: 2, failed: [] });
-        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(fetchMock).toHaveBeenCalledTimes(4);
         expect(fetchMock).toHaveBeenCalledWith(MODEL_CARD_INDEX_URL, { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024, proxyUrl: 'http://proxy.example:8080' });
+        expect(fetchMock).toHaveBeenCalledWith(PROMPT_CACHING_URL, { timeoutMs: 15_000, maxBytes: 8 * 1024 * 1024, proxyUrl: 'http://proxy.example:8080' });
         expect(cards.needsRefresh([LLAMA], 4_000)).toBe(false);
+    });
+
+    it('keeps version 2 limits readable before upgrading to version 3 on refresh', async () => {
+        const shared = backing();
+        await shared.writeCache(() => ({
+            version: 2,
+            checkedAt: 1_000,
+            searched: [LLAMA],
+            cards: { 'model-card-meta-llama-3-3-70b-instruct': { card: 'model-card-meta-llama-3-3-70b-instruct', runtimeIds: [LLAMA], textOutput: true, contextWindow: 64_000 } },
+        }));
+        const store = new ModelCardStore(memento(), shared);
+        expect(store.limits().get(LLAMA)).toMatchObject({ contextWindow: 64_000 });
+        expect(store.needsRefresh([LLAMA], 2_000)).toBe(true);
+
+        stubFetch();
+        await expect(store.refresh([LLAMA], 2_000)).resolves.toEqual({ fetched: 2, failed: [] });
+        expect(store.limits().get(LLAMA)).toMatchObject({ contextWindow: 128_000 });
+        expect(store.promptCacheIds().has('anthropic.claude-sonnet-5-5')).toBe(true);
+        expect(store.needsRefresh([LLAMA], 3_000)).toBe(false);
     });
 
     // User decision (2026-11-28): the cache lives in Default Profile shared storage, so a second Profile reuses the first Profile's download.
@@ -538,6 +640,7 @@ describe('ModelCardStore', () => {
         fetchMock.mockClear();
         const profileB = new ModelCardStore(memento(), backing(dir));
         expect(profileB.limits().get(LLAMA)).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 4_000 });
+        expect(profileB.promptCacheIds().has('anthropic.claude-sonnet-5-5')).toBe(true);
         expect(profileB.needsRefresh([LLAMA], 2_000)).toBe(false);
         expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -586,5 +689,48 @@ describe('ModelCardStore', () => {
         const memento = { get: (key: string) => data.get(key), update } as unknown as vscode.Memento;
         await new ModelCardStore(memento).migrateLegacy();
         expect(update).not.toHaveBeenCalled();
+    });
+
+    it('guards against malformed promptCacheIds, runtimeIds, and unrecognized thinking values in cached version 3 data', async () => {
+        const shared = backing();
+        await shared.writeCache(() => ({
+            version: 3,
+            checkedAt: 1_000,
+            searched: [LLAMA],
+            promptCacheIds: 'not-an-array' as unknown as string[],
+            cards: {
+                badThinking: {
+                    card: 'badThinking',
+                    runtimeIds: [LLAMA],
+                    textOutput: true,
+                    contextWindow: 128_000,
+                    thinking: 'unknownStyle' as unknown as 'adaptive',
+                },
+                badRuntimeIds: {
+                    card: 'badRuntimeIds',
+                    runtimeIds: null as unknown as string[],
+                    textOutput: true,
+                },
+            },
+        }));
+        const store = new ModelCardStore(memento(), shared);
+        expect(() => store.promptCacheIds()).not.toThrow();
+        expect(store.promptCacheIds().size).toBe(0);
+        expect(store.limits().get(LLAMA)?.contextWindow).toBe(128_000);
+        expect(store.limits().get(LLAMA)?.thinking).toBeUndefined();
+    });
+
+    it('falls back to an empty cache when shared-model-cards.json or legacy cache lacks valid cards/searched fields', async () => {
+        const dir = storageDir();
+        writeFileSync(join(dir, SHARED_MODEL_CARDS_FILE), JSON.stringify({ version: 1, cache: { version: 3, checkedAt: 1_000 } }), 'utf8');
+        const store = new ModelCardStore(memento(), backing(dir));
+        expect(store.limits().size).toBe(0);
+        expect(store.needsRefresh([LLAMA], 2_000)).toBe(true);
+
+        const legacy = memento();
+        await legacy.update('modelCardCache', { version: 3, checkedAt: 1_000, searched: 'not-an-array', cards: null });
+        const legacyStore = new ModelCardStore(legacy, backing());
+        expect(legacyStore.limits().size).toBe(0);
+        expect(legacyStore.needsRefresh([LLAMA], 2_000)).toBe(true);
     });
 });

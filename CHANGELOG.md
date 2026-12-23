@@ -2,6 +2,12 @@
 
 [TW](CHANGELOG.zh-tw.md) | [JA](CHANGELOG.ja.md)
 
+## 2.2.0 (2026-12-24)
+
+- Added Claude Sonnet 5.6 to the built-in list with its published 1M context window, 128K maximum output, prompt caching, and adaptive thinking support. Its thinking cannot be turned off, so **Off** uses low effort.
+- Models missing from the built-in list now get prompt caching and documented Claude adaptive thinking automatically from the public AWS model cards and prompt-caching page, in the background or right after **Update Prices**, without waiting for a new release. This adds one more HTTPS GET to `docs.aws.amazon.com` that contains no account information or credentials; models whose cards do not state a thinking format keep no thinking options.
+- Updated AWS model-card parsing for the new Yes/No table labels and recorded live tool and image capability results for newly probed models (including Claude Sonnet 5.6, Amazon Ergo 1.0, Kimi K3.1, and recent GPT models).
+
 ## 2.1.2 (2026-12-17)
 
 - Added GPT-6.3 Astra to the built-in list with its published context window, 130,000-token maximum output, 272K long-context threshold, and thinking effort support. Its reasoning effort cannot be `none`, so **Off** uses low effort.

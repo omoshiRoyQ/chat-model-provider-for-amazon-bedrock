@@ -134,9 +134,20 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
         });
     }
 
-    private cardKey(limits: ReturnType<ModelCardStore['limits']>, id: string): string {
+    private cardKey(
+        limits: ReturnType<ModelCardStore['limits']>,
+        promptCacheIds: ReadonlySet<string>,
+        id: string,
+    ): string {
         const card = limits.get(id);
-        return JSON.stringify(card ? [card.contextWindow, card.maxOutputTokens, card.converse, card.longContextThreshold] : null);
+        return JSON.stringify([
+            card?.contextWindow ?? null,
+            card?.maxOutputTokens ?? null,
+            card?.converse ?? null,
+            card?.thinking ?? null,
+            card?.longContextThreshold ?? null,
+            promptCacheIds.has(id),
+        ]);
     }
 
     refreshModelList(): void {
@@ -146,11 +157,12 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
         this.changeEmitter.fire();
     }
 
-    /** Refreshes the model list on external model-card updates only when a visible model's card limits changed, avoiding retry loops on failed pages. */
+    /** Refreshes the model list on external model-card updates only when a visible model's card limits or capabilities changed, avoiding retry loops on failed pages. */
     syncExternalModelCards(): void {
         if (this.disposed || !this.cardsRelevant) return;
         const latest = this.modelCards.limits();
-        if (this.models.some((model) => this.cardKey(latest, model.baseId) !== this.lastCardSnapshot.get(model.baseId))) {
+        const latestCacheIds = this.modelCards.promptCacheIds();
+        if (this.models.some((model) => this.cardKey(latest, latestCacheIds, model.baseId) !== this.lastCardSnapshot.get(model.baseId))) {
             this.refreshModelList();
         }
     }
@@ -309,6 +321,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
                 this.log.warn(`AWS profile "${settings.profile}" lacks bedrock:ListFoundationModels; listing inference profiles only and assuming image input is supported`);
             }
             const cardLimits = this.modelCards.limits();
+            const promptCacheIds = this.modelCards.promptCacheIds();
             const { models, notes, unknownIds, usesModelCards } = resolveModels(
                 sources.profiles,
                 sources.foundations,
@@ -317,6 +330,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
                 cardLimits,
                 undefined,
                 (baseId) => modelVisibility(baseId, settings.modelVisibility.value).visible,
+                promptCacheIds,
             );
             for (const note of notes) {
                 this.log.info(note);
@@ -325,7 +339,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             const visibleModels = models.map((model) => modelVisibility(model.baseId, settings.modelVisibility.value).versionUnknown
                 ? { ...model, versionUnknown: true } : model);
             this.modelsById = new Map(visibleModels.map((m) => [m.invokeId, m]));
-            this.lastCardSnapshot = new Map(visibleModels.map((m) => [m.baseId, this.cardKey(cardLimits, m.baseId)]));
+            this.lastCardSnapshot = new Map(visibleModels.map((m) => [m.baseId, this.cardKey(cardLimits, promptCacheIds, m.baseId)]));
             const presetConfig = presetSettings();
             for (const diagnostic of presetConfig.diagnostics) this.log.warn(diagnostic);
             const presets = expandPresets(presetConfig.value, visibleModels);
@@ -374,10 +388,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
         this.cardRefreshPending = true;
         this.refreshingCardIds = unknownIds;
         const previous = this.modelCards.limits();
-        const cardKey = (limits: ReturnType<ModelCardStore['limits']>, id: string) => {
-            const card = limits.get(id);
-            return JSON.stringify(card ? [card.contextWindow, card.maxOutputTokens, card.converse, card.longContextThreshold] : null);
-        };
+        const previousCacheIds = this.modelCards.promptCacheIds();
         this.log.info(`Fetching AWS model cards (models without catalog or card data: ${unknownIds.join(', ') || 'none'})`);
         this.modelCards.refresh(unknownIds, Date.now(), false, proxyUrl).then(
             ({ fetched, failed }) => {
@@ -385,7 +396,8 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
                 if (this.disposed) return;
                 this.log.info(`Model cards updated: fetched=${fetched}${failed.length > 0 ? `, failed=${failed.join(', ')}` : ''}`);
                 const latest = this.modelCards.limits();
-                if (this.cardsRelevant && this.models.some((model) => cardKey(previous, model.baseId) !== cardKey(latest, model.baseId))) {
+                const latestCacheIds = this.modelCards.promptCacheIds();
+                if (this.cardsRelevant && this.models.some((model) => this.cardKey(previous, previousCacheIds, model.baseId) !== this.cardKey(latest, latestCacheIds, model.baseId))) {
                     this.listCache = undefined;
                     this.listGeneration++;
                     this.changeEmitter.fire();

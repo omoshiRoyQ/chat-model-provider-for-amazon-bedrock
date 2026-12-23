@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { AmazonBedrockProvider, type ProviderHooks } from '../src/provider';
 import type { ModelCardStore } from '../src/modelCardStore';
-import type { ResolvedModel } from '../src/models';
+import type { CardLimits, ResolvedModel } from '../src/models';
 import type { SsoSignIn } from '../src/signIn';
 import type { SignInStatusBar } from '../src/statusBar';
 import { parseModelVisibility } from '../src/modelFilter';
@@ -174,7 +174,7 @@ describe('AmazonBedrockProvider sign-in button', () => {
         const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as vscode.LogOutputChannel;
         const show = vi.fn();
         const hide = vi.fn();
-        const modelCards = { limits: () => new Map(), needsRefresh: () => false } as unknown as ModelCardStore;
+        const modelCards = { limits: () => new Map(), promptCacheIds: () => new Set<string>(), needsRefresh: () => false } as unknown as ModelCardStore;
         const provider = new AmazonBedrockProvider(log, { show, hide } as unknown as SignInStatusBar, {} as SsoSignIn, {
             thinkingEffort: () => 'default',
             onUsage: vi.fn(),
@@ -392,7 +392,7 @@ describe('AmazonBedrockProvider GPT-6.2 model information', () => {
         const provider = new AmazonBedrockProvider(
             log(), signInBar, {} as SsoSignIn,
             { thinkingEffort: () => 'default', onUsage: vi.fn() },
-            { limits: () => new Map(), needsRefresh: () => false } as unknown as ModelCardStore,
+            { limits: () => new Map(), promptCacheIds: () => new Set<string>(), needsRefresh: () => false } as unknown as ModelCardStore,
         );
 
         try {
@@ -426,7 +426,7 @@ describe('AmazonBedrockProvider GPT-6.2 model information', () => {
         const provider = new AmazonBedrockProvider(
             log(), signInBar, {} as SsoSignIn,
             { thinkingEffort: () => 'default', onUsage: vi.fn() },
-            { limits: () => cardLimits, needsRefresh: () => false } as unknown as ModelCardStore,
+            { limits: () => cardLimits, promptCacheIds: () => new Set<string>(), needsRefresh: () => false } as unknown as ModelCardStore,
         );
         const changed = vi.spyOn(vscode.EventEmitter.prototype, 'fire');
 
@@ -450,6 +450,68 @@ describe('AmazonBedrockProvider GPT-6.2 model information', () => {
             vi.restoreAllMocks();
         }
     });
+
+    it('refreshes and sends cache points and thinking for an uncataloged model once external card and prompt-cache updates arrive', async () => {
+        const futureModel = 'anthropic.claude-sonnet-5-7';
+        let cardLimits = new Map<string, CardLimits>([[futureModel, {
+            card: 'model-card-anthropic-claude-sonnet-5-7',
+            contextWindow: 1_000_000,
+            maxOutputTokens: 128_000,
+        }]]);
+        let cacheIds = new Set<string>();
+        mocks.readSettings.mockReturnValue(settings('dev'));
+        mocks.fetchModelSources.mockReset().mockResolvedValue({
+            region: 'us-west-2',
+            foundationsDenied: true,
+            foundations: [],
+            profiles: [{ id: `us.${futureModel}`, name: 'US Claude Sonnet 5.7', active: true }],
+        });
+        mocks.stream.mockReset().mockResolvedValue(undefined);
+        configuration();
+        const provider = new AmazonBedrockProvider(
+            log(), signInBar, {} as SsoSignIn,
+            { thinkingEffort: () => 'off', onUsage: vi.fn() },
+            { limits: () => cardLimits, promptCacheIds: () => cacheIds, needsRefresh: () => false } as unknown as ModelCardStore,
+        );
+        const changed = vi.spyOn(vscode.EventEmitter.prototype, 'fire');
+
+        try {
+            const before = await provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken);
+            expect(before).toHaveLength(1);
+            expect(provider.models[0]).toMatchObject({ thinking: 'none', promptCache: false });
+
+            cardLimits = new Map([[futureModel, {
+                card: 'model-card-anthropic-claude-sonnet-5-7',
+                contextWindow: 1_000_000,
+                maxOutputTokens: 128_000,
+                thinking: 'adaptiveAlways',
+            }]]);
+            cacheIds = new Set([futureModel]);
+            provider.syncExternalModelCards();
+            expect(changed).toHaveBeenCalledOnce();
+
+            const after = await provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken);
+            await provider.provideLanguageModelChatResponse(
+                after[0]!,
+                [{ role: vscode.LanguageModelChatMessageRole.User, content: [new vscode.LanguageModelTextPart('Hi')], name: undefined }],
+                { tools: undefined, toolMode: vscode.LanguageModelChatToolMode.Auto },
+                { report: vi.fn() },
+                { isCancellationRequested: false } as vscode.CancellationToken,
+            );
+            expect(mocks.stream).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    modelId: `us.${futureModel}`,
+                    additionalFields: { thinking: { type: 'adaptive' }, output_config: { effort: 'low' } },
+                    messages: [{ role: 'user', content: [{ text: 'Hi' }, { cachePoint: { type: 'default' } }] }],
+                }),
+                expect.any(Function),
+                expect.anything(),
+            );
+        } finally {
+            provider.dispose();
+            vi.restoreAllMocks();
+        }
+    });
 });
 
 /** Source: confirmed provider/version/unknown/cache rules. All AWS, credential and card requests below are substitutes. */
@@ -460,7 +522,7 @@ describe('AmazonBedrockProvider model visibility', () => {
     let provider: AmazonBedrockProvider;
     let listener: (event: vscode.ConfigurationChangeEvent) => unknown;
     let log: { info: ReturnType<typeof vi.fn>; warn: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn> };
-    let cards: { limits: ReturnType<typeof vi.fn>; needsRefresh: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn> };
+    let cards: { limits: ReturnType<typeof vi.fn>; promptCacheIds: ReturnType<typeof vi.fn>; needsRefresh: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn> };
     let notify: ReturnType<typeof vi.spyOn>;
     const list = () => provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken);
     const choose = (providers: string[], minimumVersions = {}) => {
@@ -475,7 +537,7 @@ describe('AmazonBedrockProvider model visibility', () => {
         vi.spyOn(vscode.workspace, 'onDidChangeConfiguration').mockImplementation((callback) => { listener = callback; return { dispose() { } }; });
         notify = vi.spyOn(vscode.EventEmitter.prototype, 'fire');
         log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-        cards = { limits: vi.fn(() => new Map()), needsRefresh: vi.fn(() => false), refresh: vi.fn(async () => ({ fetched: 0, failed: [] })) };
+        cards = { limits: vi.fn(() => new Map()), promptCacheIds: vi.fn(() => new Set<string>()), needsRefresh: vi.fn(() => false), refresh: vi.fn(async () => ({ fetched: 0, failed: [] })) };
         provider = new AmazonBedrockProvider(log as unknown as vscode.LogOutputChannel, { show: vi.fn(), hide: vi.fn() } as unknown as SignInStatusBar, {} as SsoSignIn, { thinkingEffort: () => 'default', onUsage: vi.fn() }, cards as unknown as ModelCardStore);
     });
     afterEach(() => { provider.dispose(); vi.restoreAllMocks(); });
@@ -699,7 +761,7 @@ describe('AmazonBedrockProvider model presets', () => {
         // The base model is set to high; a preset must never read or change this store.
         storeEffort = vi.fn<ProviderHooks['thinkingEffort']>(() => 'high');
         provider = new AmazonBedrockProvider(log as unknown as vscode.LogOutputChannel, { show: vi.fn(), hide: vi.fn() } as unknown as SignInStatusBar, {} as SsoSignIn,
-            { thinkingEffort: storeEffort, onUsage }, { limits: () => new Map(), needsRefresh: () => false } as unknown as ModelCardStore);
+            { thinkingEffort: storeEffort, onUsage }, { limits: () => new Map(), promptCacheIds: () => new Set<string>(), needsRefresh: () => false } as unknown as ModelCardStore);
     });
     afterEach(() => { provider.dispose(); vi.restoreAllMocks(); });
 

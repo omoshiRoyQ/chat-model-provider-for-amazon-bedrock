@@ -1,6 +1,6 @@
 # chat-model-provider-for-amazon-bedrock Map
 
-最後核對：2026-11-28，核對對象：專案根目錄、.agents、scripts／src／test 檔案職責
+最後核對：2026-12-24，核對範圍：專案根目錄、.agents、scripts／src／test 檔案職責
 
 ## File Map
 
@@ -21,7 +21,7 @@
 - `src/modelList.ts`、`src/modelListCore.mjs`、`src/modelListCore.d.mts`：模型來源載入與正規化。
 - `src/modelFilter.ts`：供應商分類、版本比較、顯示篩選與其設定選單。
 - `src/modelPresets.ts`：固定模型組合的設定解析、自動名稱與管理選單。
-- `src/modelCards.ts`、`src/modelCardStore.ts`：model card 解析與共用快取。
+- `src/modelCards.ts`、`src/modelCardStore.ts`：model card 與 prompt-caching 頁面解析（含自動偵測 prompt caching 與 Claude adaptive thinking）及共用快取。
 - `src/proxy.ts`：AWS endpoint 限制、named profile 與 TLS 驗證、HTTP/1.1 CONNECT 代理、公開 HTTPS 下載與代理設定驗證。
 - `src/settings.ts`：extension 設定與自訂價格讀取。
 - `src/thinking.ts`、`src/thinkingStore.ts`、`src/thinkingTags.ts`：thinking 請求設定、持久化、回應標籤處理。

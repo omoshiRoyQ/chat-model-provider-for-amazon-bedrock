@@ -2,7 +2,7 @@
   "name": "chat-model-provider-for-amazon-bedrock",
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
-  "version": "2.1.2",
+  "version": "2.2.0",
   "publisher": "omoshiRoyQ",
   "icon": "icon.png",
   "license": "MIT",
@@ -277,26 +277,21 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
-    "compile": "pnpm run typecheck && node esbuild.mjs",
-    "watch": "node esbuild.mjs --watch",
     "test": "vitest run",
-    "check:licenses": "node scripts/check-licenses.mjs",
-    "check:l10n": "node scripts/check-l10n.mjs",
     "check": "node scripts/check-licenses.mjs && node scripts/check-l10n.mjs",
-    "check-model-cards": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-model-cards.mts",
-    "probe-models": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/probe-models.mts",
+    "verify": "pnpm run typecheck && node esbuild.mjs && pnpm test && pnpm run check && vsce ls --no-dependencies",
     "vscode:prepublish": "pnpm run typecheck && pnpm run check && node esbuild.mjs --production && pnpm test",
     "package": "node -e \"require('node:fs').mkdirSync('.tmp', { recursive: true })\" && vsce package --no-dependencies --out .tmp && vsce ls --no-dependencies",
-    "package:ls": "vsce ls --no-dependencies",
-    "verify": "pnpm run typecheck && node esbuild.mjs && pnpm test && pnpm run check && vsce ls --no-dependencies"
+    "check-model-cards": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-model-cards.mts",
+    "probe-models": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/probe-models.mts"
   },
   "devDependencies": {
-    "@types/node": "22.20.4",
+    "@types/node": "22.20.8",
     "@types/vscode": "1.106.1",
     "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2",
-    "vitest": "5.1.1"
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock": "^3.1156.0",

@@ -1,11 +1,12 @@
 import type * as vscode from 'vscode';
-import { MODEL_CARD_INDEX_URL, modelCardNames, modelCardUrl, parseModelCard, type ModelCard } from './modelCards';
+import { converseCacheModelIds, MODEL_CARD_INDEX_URL, modelCardNames, modelCardUrl, parseModelCard, PROMPT_CACHING_URL, type ModelCard } from './modelCards';
 import { fetchHttpsText } from './proxy';
 import { MODEL_CARD_MIGRATION_MARKER_KEY, type CachedModelCards, type SharedModelCardBacking } from './sharedStorage';
 
 /** Key of the cache saved in `globalState` by older versions; read only for the one-time migration. */
 const LEGACY_KEY = 'modelCardCache';
-const VERSION = 2;
+const MIN_READABLE_VERSION = 2;
+const VERSION = 3;
 /** Cached pages are fetched again after this age so later corrections in AWS documentation are picked up. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const CONCURRENCY = 6;
@@ -27,12 +28,20 @@ export class ModelCardStore {
     ) { }
 
     private empty(): CachedModelCards {
-        return { version: VERSION, checkedAt: 0, searched: [], cards: {} };
+        return { version: VERSION, checkedAt: 0, searched: [], cards: {}, promptCacheIds: [] };
     }
 
-    /** Cards parsed by an older version lack newer fields (such as pricing) and are ignored. */
-    private current(cache: CachedModelCards | undefined): CachedModelCards | undefined {
-        return cache?.version === VERSION ? cache : undefined;
+    /** Version 2 caches remain readable until refreshed so limits and prices stay available; pre-pricing or malformed caches are ignored. */
+    private readable(cache: CachedModelCards | undefined): CachedModelCards | undefined {
+        if (
+            cache?.version === undefined || cache.version < MIN_READABLE_VERSION || cache.version > VERSION
+            || typeof cache.checkedAt !== 'number' || !Number.isFinite(cache.checkedAt)
+            || !Array.isArray(cache.searched) || !cache.searched.every((id) => typeof id === 'string')
+            || typeof cache.cards !== 'object' || cache.cards === null || Array.isArray(cache.cards)
+        ) {
+            return undefined;
+        }
+        return cache;
     }
 
     private cached(): CachedModelCards {
@@ -41,13 +50,13 @@ export class ModelCardStore {
         }
         const shared = this.sharedBacking.readCache();
         if (shared) {
-            return this.current(shared) ?? this.empty();
+            return this.readable(shared) ?? this.empty();
         }
         // Until the one-time migration has run, a cache saved by an older version is still used.
         if (this.memento.get<boolean>(MODEL_CARD_MIGRATION_MARKER_KEY)) {
             return this.empty();
         }
-        return this.current(this.memento.get<CachedModelCards>(LEGACY_KEY)) ?? this.empty();
+        return this.readable(this.memento.get<CachedModelCards>(LEGACY_KEY)) ?? this.empty();
     }
 
     /** Copies an older per-Profile cache into shared storage once, without replacing a cache another Profile already saved. */
@@ -55,7 +64,7 @@ export class ModelCardStore {
         if (!this.sharedBacking || this.memento.get<boolean>(MODEL_CARD_MIGRATION_MARKER_KEY)) {
             return;
         }
-        const legacy = this.current(this.memento.get<CachedModelCards>(LEGACY_KEY));
+        const legacy = this.readable(this.memento.get<CachedModelCards>(LEGACY_KEY));
         if (legacy) {
             await this.sharedBacking.writeCache((current) => current ?? legacy);
         }
@@ -66,19 +75,32 @@ export class ModelCardStore {
     limits(): Map<string, ModelCard> {
         const byId = new Map<string, ModelCard>();
         for (const card of Object.values(this.cached().cards)) {
+            if (!Array.isArray(card?.runtimeIds)) {
+                continue;
+            }
+            const thinking = card.thinking === 'adaptive' || card.thinking === 'adaptiveAlways' ? card.thinking : undefined;
+            const sanitized = card.thinking !== undefined && thinking === undefined
+                ? { ...card, thinking: undefined }
+                : card;
             for (const id of card.runtimeIds) {
-                if (!byId.has(id)) {
-                    byId.set(id, card);
+                if (typeof id === 'string' && !byId.has(id)) {
+                    byId.set(id, sanitized);
                 }
             }
         }
         return byId;
     }
 
-    /** Fetch again only for newly seen models or when the cache is old, because VS Code reloads the model list often. */
+    /** Model IDs listed in the cached AWS prompt-caching page as supporting Converse system, messages, and tools cache points. */
+    promptCacheIds(): ReadonlySet<string> {
+        const ids = this.cached().promptCacheIds;
+        return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
+    }
+
+    /** Fetch again when the cache version is older, expired, or new uncataloged models appear. */
     needsRefresh(unknownIds: readonly string[], now = Date.now()): boolean {
         const cached = this.cached();
-        return now - cached.checkedAt >= MAX_AGE_MS || unknownIds.some((id) => !cached.searched.includes(id));
+        return cached.version !== VERSION || now - cached.checkedAt >= MAX_AGE_MS || unknownIds.some((id) => !cached.searched.includes(id));
     }
 
     /**
@@ -99,9 +121,16 @@ export class ModelCardStore {
             throw new Error('Shared model card storage is unavailable; model cards were not downloaded.');
         }
         const previous = this.cached();
-        const reusable = !force && now - previous.checkedAt < MAX_AGE_MS ? previous.cards : {};
+        const reusable = !force && previous.version === VERSION && now - previous.checkedAt < MAX_AGE_MS ? previous.cards : {};
         const downloadOptions = { timeoutMs: TIMEOUT_MS, maxBytes: MAX_DOWNLOAD_BYTES, proxyUrl };
-        const names = modelCardNames(await fetchHttpsText(MODEL_CARD_INDEX_URL, downloadOptions));
+        const [indexText, promptCachingResult] = await Promise.all([
+            fetchHttpsText(MODEL_CARD_INDEX_URL, downloadOptions),
+            fetchHttpsText(PROMPT_CACHING_URL, downloadOptions).then(
+                (markdown) => converseCacheModelIds(markdown),
+                () => undefined,
+            ),
+        ]);
+        const names = modelCardNames(indexText);
         if (names.length === 0) {
             throw new Error(`No model cards were found in ${MODEL_CARD_INDEX_URL}`);
         }
@@ -113,6 +142,9 @@ export class ModelCardStore {
         }
         const pending = names.filter((name) => !cards[name]);
         const failed: string[] = [];
+        if (promptCachingResult === undefined) {
+            failed.push('prompt-caching');
+        }
         let next = 0;
         await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
             while (next < pending.length) {
@@ -128,12 +160,14 @@ export class ModelCardStore {
                 }
             }
         }));
+        const cardFailures = failed.filter((name) => name !== 'prompt-caching').length;
         await backing.writeCache(() => ({
             version: VERSION,
             checkedAt: now,
             searched: failed.length > 0 ? [] : [...new Set([...previous.searched, ...unknownIds])],
             cards,
+            promptCacheIds: promptCachingResult ?? previous.promptCacheIds ?? [],
         }));
-        return { fetched: pending.length - failed.length, failed };
+        return { fetched: pending.length - cardFailures, failed };
     }
 }

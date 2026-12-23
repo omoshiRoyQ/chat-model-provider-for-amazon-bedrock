@@ -158,7 +158,7 @@ Bedrock 回報的輸入／輸出 token 會依 AWS profile、模型與 inference 
 
 部分 GPT 模型在單一請求的輸入超過 272K token 時，整個請求都改用長 context 價格（依各自的模型卡）；Claude Haiku 5.5 超過 100K token 時也一樣（依 Anthropic 價格頁，AWS 的模型卡沒有標示門檻）。Extension 會在記錄每個請求時，判斷輸入 token 數是否超過門檻（快取讀取與寫入也算在輸入內），超過的請求用長 context 單價計算。這個版本之前記錄的使用量一律用一般單價計算。自訂價格沒有長 context 分級，模型有長 context 請求且只有自訂價格時，費用欄會顯示 **沒有長 context 價格**。
 
-對於 [AWS 文件](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html)列為支援 prompt caching 的 Claude 模型，extension 會在工具定義、system prompt 與最新一則訊息的結尾加上 cache point。GPT 等其他模型也可能自行回報快取讀取或寫入。使用量面板的 **輸入 token** 分成 **輸入**（未快取）、**快取讀取**、**快取寫入**三欄，相加就是總輸入，狀態列顯示的是這個總數。快取讀取與寫入分別計價。快取單價來自公開價格表或模型卡（GPT 的快取寫入用 30 分鐘的單價）；如果價格是用舊版下載的，請再按一次 **更新價格**。模型有快取 token 但沒有快取單價時，費用欄會顯示 **沒有快取價格**，該模型的費用不計入總計。
+對於 [AWS 文件](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html)列為支援 `system`、`messages` 與 `tools` prompt caching 的 Claude 模型，extension 會在工具定義、system prompt 與最新一則訊息的結尾加上 cache point。尚未收錄於內建清單的新模型，也會在背景重新整理 AWS 模型卡與 prompt caching 清單後（或按下 **更新價格** 手動重新抓取後）自動套用公開的 prompt caching 與模型卡載明的 Claude adaptive thinking 支援。GPT 等其他模型也可能自行回報快取讀取或寫入。使用量面板的 **輸入 token** 分成 **輸入**（未快取）、**快取讀取**、**快取寫入**三欄，相加就是總輸入，狀態列顯示的是這個總數。快取讀取與寫入分別計價。快取單價來自公開價格表或模型卡（GPT 的快取寫入用 30 分鐘的單價）；如果價格是用舊版下載的，請再按一次 **更新價格**。模型有快取 token 但沒有快取單價時，費用欄會顯示 **沒有快取價格**，該模型的費用不計入總計。
 
 狀態列會顯示本期輸入／輸出 token；點選 token 數可開啟使用量面板。面板也可更新價格、開啟自訂價格設定和重設使用量。
 
@@ -166,11 +166,11 @@ Bedrock 回報的輸入／輸出 token 會依 AWS profile、模型與 inference 
 
 ### 資料使用與網路連線
 
-此 extension 不會將使用狀況、診斷紀錄或分析資料傳送給作者。使用量統計儲存在 VS Code 本機，診斷紀錄可在本機查看以協助排查問題。Chat 內容則依下節說明傳送到 Amazon Bedrock。Extension 會發出以下網路請求：
+此 extension 不會將使用狀況、診斷紀錄或分析資料傳送給作者。使用量統計儲存在 VS Code 本機，診斷紀錄可在本機查看以協助查修問題。Chat 內容則依下節說明傳送到 Amazon Bedrock。Extension 會發出以下網路請求：
 
 1. 透過你的 AWS profile 連線至所選 region 的 Amazon Bedrock（載入模型清單、串流對話）。擴充功能使用 SDK 預設的 Bedrock HTTPS 端點，忽略 AWS 設定檔與環境變數中的 Bedrock 端點覆寫。
 2. 你按下「更新價格」時，向 AWS 公開價格檔網址送出 HTTPS GET；請求不含帳號資訊或 AWS 憑證。
-3. 向 AWS 公開文件（docs.aws.amazon.com）的模型卡頁面送出 HTTPS GET，讀取 context window、最大輸出 token 數與價格：模型清單出現內建資料沒有的模型時在背景讀取（快取 7 天），按下「更新價格」時則重新讀取所有模型卡。請求不含帳號資訊或 AWS 憑證。
+3. 向 AWS 公開文件（`docs.aws.amazon.com`）的模型卡頁面與 prompt caching 支援表送出 HTTPS GET，讀取 context window、最大輸出 token 數、價格、模型卡載明的 Claude adaptive thinking 支援以及 Converse prompt caching 支援：模型清單出現內建資料沒有的模型時在背景讀取（快取 7 天），按下「更新價格」時則重新讀取所有頁面。請求不含帳號資訊或 AWS 憑證。
 
 公開下載只會跟隨同一 HTTPS 來源的重新導向。大小上限在解壓縮前後皆適用：價格檔為 64 MiB，每份模型卡或索引為 8 MiB。
 
@@ -222,7 +222,7 @@ VS Code 本身可能傳送的使用狀況與診斷資料，依 VS Code 的 `tele
 
 執行 `pnpm run package`，完成封裝並列出封裝內容。封裝時會自動執行 `vscode:prepublish`，完成型別檢查、授權與語系檢查、正式建置與全部單元測試；每項前置流程只跑一次，失敗就停止後續步驟。VSIX 產生在 `.tmp/chat-model-provider-for-amazon-bedrock-<version>.vsix`。
 
-`pnpm run verify` 是不產生 VSIX 的完整檢查；執行 `pnpm run package` 前不必重複跑 `verify`。安全審查、發布稽核與安裝後的 VSIX 驗收仍須另外完成。這些指令不安裝、不發布，也不呼叫 Bedrock 模型；執行失敗時，不要把先前留下的 VSIX 當成本次產生的 VSIX。
+`pnpm run verify` 是不產生 VSIX 的完整檢查；執行 `pnpm run package` 前不必重複跑 `verify`。安全稽核、發布稽核與安裝後的 VSIX 驗收仍須另外完成。這些指令不安裝、不發布，也不呼叫 Bedrock 模型；執行失敗時，不要把先前留下的 VSIX 當成本次產生的 VSIX。
 
 ## 授權
 

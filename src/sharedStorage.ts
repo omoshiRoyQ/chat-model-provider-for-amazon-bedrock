@@ -291,12 +291,14 @@ export function createSharedPriceBacking(
 }
 
 export interface CachedModelCards {
-    /** Cards parsed by an older version lack newer fields (such as pricing) and are fetched again. */
+    /** Cards parsed by an older version lack newer fields (such as pricing, thinking, or prompt caching) and trigger a refresh. */
     readonly version?: number;
     readonly checkedAt: number;
     /** Model IDs that were missing from the catalog when the cards were last fetched. */
     readonly searched: readonly string[];
     readonly cards: Readonly<Record<string, ModelCard>>;
+    /** Model IDs parsed from AWS prompt-caching.md as supporting Converse system, messages, and tools cache points. */
+    readonly promptCacheIds?: readonly string[];
 }
 
 export interface SharedModelCardsDocument {
@@ -309,9 +311,20 @@ export interface SharedModelCardBacking extends vscode.Disposable {
     writeCache(mutate: (current: CachedModelCards | undefined) => CachedModelCards): Promise<CachedModelCards>;
 }
 
+function isValidCachedModelCards(raw: unknown): raw is CachedModelCards {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return false;
+    }
+    const cache = raw as Partial<CachedModelCards>;
+    return typeof cache.checkedAt === 'number' && Number.isFinite(cache.checkedAt)
+        && Array.isArray(cache.searched)
+        && cache.searched.every((id) => typeof id === 'string')
+        && typeof cache.cards === 'object' && cache.cards !== null && !Array.isArray(cache.cards);
+}
+
 function parseSharedModelCardsDocument(raw: unknown): SharedModelCardsDocument {
     const parsed = raw as Partial<SharedModelCardsDocument> | null;
-    if (parsed?.version !== 1 || (parsed.cache !== undefined && (typeof parsed.cache !== 'object' || parsed.cache === null || Array.isArray(parsed.cache)))) {
+    if (parsed?.version !== 1 || (parsed.cache !== undefined && !isValidCachedModelCards(parsed.cache))) {
         throw new Error('Invalid shared model card document.');
     }
     return parsed.cache ? { version: 1, cache: parsed.cache } : { version: 1 };

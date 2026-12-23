@@ -17,8 +17,11 @@ describe('extension manifest and localization contract', () => {
             return { version: headingVersion, bullets };
         });
 
-        expect(version).toMatch(/^\d+\.\d+\.\d+$/);
-        expect(latestEntries.map(({ version: entryVersion }) => entryVersion)).toEqual([version, version, version]);
+        // Release builds require all three changelogs to match package.json; -dev builds keep the previous release changelog synced until finalization (AGENTS.md Release Approval).
+        expect(version).toMatch(/^\d+\.\d+\.\d+(?:-dev)?$/);
+        const expectedVersion = version.endsWith('-dev') ? latestEntries[0]?.version : version;
+        expect(expectedVersion).toMatch(/^\d+\.\d+\.\d+$/);
+        expect(latestEntries.map(({ version: entryVersion }) => entryVersion)).toEqual([expectedVersion, expectedVersion, expectedVersion]);
         expect(latestEntries[0]?.bullets).toBeGreaterThan(0);
         expect(latestEntries.map(({ bullets }) => bullets)).toEqual(latestEntries.map(() => latestEntries[0]!.bullets));
     });
@@ -146,9 +149,9 @@ describe('extension manifest and localization contract', () => {
         const manifest = readJson<{ scripts: Record<string, string> }>('package.json');
         const scripts = manifest.scripts;
 
-        expect(Object.keys(scripts)).toHaveLength(13);
+        expect(Object.keys(scripts)).toHaveLength(8);
         expect(scripts.typecheck).toBe('tsc --noEmit && tsc -p tsconfig.test.json');
-        expect(scripts.compile).toBe('pnpm run typecheck && node esbuild.mjs');
+        expect(scripts.test).toBe('vitest run');
         expect(scripts['check-model-cards']).toBeTruthy();
         expect(scripts['probe-models']).toBeTruthy();
         expect(scripts.check).not.toMatch(/check-model-cards|probe-models/);
