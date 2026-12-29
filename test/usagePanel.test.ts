@@ -148,4 +148,43 @@ describe('UsagePanel webview', () => {
         expect(actions.showLogs).toHaveBeenCalledTimes(1);
         expect(actions.openPricingSettings).toHaveBeenCalledTimes(1);
     });
+
+    it('renders per-row region alongside route and lists downloaded and missing regional price tables', () => {
+        const panel = createPanel();
+        const usagePanel = new UsagePanel({ reset: vi.fn(), updatePrices: vi.fn(), showLogs: vi.fn(), openPricingSettings: vi.fn() });
+        usagePanel.show({
+            ...view([
+                {
+                    invokeId: 'us.anthropic.claude-opus-5-6',
+                    name: 'Claude Opus 5.6',
+                    route: 'Geo',
+                    region: 'us-east-1',
+                    requests: 2,
+                    inputTokens: 1_000,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                    outputTokens: 100,
+                    cost: 0.0066,
+                    priceSource: 'table',
+                },
+                {
+                    invokeId: 'us.anthropic.claude-opus-5-6',
+                    name: 'Claude Opus 5.6',
+                    route: 'Geo',
+                    requests: 1,
+                    inputTokens: 500,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                    outputTokens: 50,
+                },
+            ]),
+            tables: [{ region: 'us-east-1', publicationDate: '2026-12-22T00:00:00Z', source: 'https://example.invalid/us-east-1/index.json' }],
+            missingTableRegions: ['ap-northeast-1'],
+        });
+
+        expect(panel.webview.html).toContain('<td>us-east-1 · Geo</td>');
+        expect(panel.webview.html).toContain('<td>Geo</td>');
+        expect(panel.webview.html).toContain('Price table (us-east-1): https://example.invalid/us-east-1/index.json (published 2026-12-22 00:00 UTC).');
+        expect(panel.webview.html).toContain('No price table for region ap-northeast-1. Click &quot;Update Prices&quot; to download it.');
+    });
 });

@@ -2,6 +2,15 @@
 
 [EN](CHANGELOG.md) | [TW](CHANGELOG.zh-tw.md)
 
+## 2.3.0（2026-12-29）
+
+- 内蔵リストに Claude Opus 5.6 と Claude Fable 5.2（公開済みの 1M context window、128K 最大出力、prompt caching、常時有効の adaptive thinking 対応）を追加し、`bedrock-runtime` で Native Converse に対応した OpenAI GPT-5.4 と GPT-5.5 を有効化しました。あわせて実測済みモデル（Fable 5／5.1／5.2、Opus 5.6、GPT-5.4／5.5、Qwen3 Coder Next、Mistral Small を含む）のツール・画像対応結果を反映し、Converse 非対応の TwelveLabs Pegasus 1.5 を除外しました。
+- 使用量集計は AWS プロファイル、モデル、ルートに加えて AWS リージョン別にも分類されるようになり、使用量パネルの各行にリージョンを表示して該当リージョンの価格表で費用を推定します（リージョン未記録の従来データも引き続き読み込め、現在のリージョンの価格表へフォールバックします）。**価格を更新** を選択すると、現在のリージョンに加えて今期の使用量に現れた他のリージョンの価格表もまとめてダウンロードします。
+- AWS 公開価格ファイルの解析を修正し、`cached_input_tokens`（OpenAI GPT-5.5 など）が通常の入力単価を上書きせずキャッシュ読み取り単価として処理されるようにしました。また、すべての OpenAI GPT モデルが公開価格ファイルの `OpenAI ...` 項目に正しく一致するよう検索ルールを更新しました。
+- AWS モデルカードに既定値が明記されているモデルでは、**Thinking Effort** メニューに既定の effort（Claude Opus 5.6 は `Default (Medium)`、Claude Fable 5.2 は `Default (High)` など）を表示するようになりました。ツール呼び出し必須のリクエストでは、思考を無効化できないモデルで強制 `toolChoice` を省略し、無効化可能な adaptive モデルでは思考をオフにして 400 エラーを防ぎます。
+- Bedrock が `data retention mode` エラーを返した場合、診断情報を保持したままアカウントレベルの `aws_review` 設定（または承認済み ZDR アカウント）に関する案内を表示するようになりました。強制的な **価格を更新** やプロキシ変更時に進行中の非強制モデルカード更新を再利用しないよう修正し、既にキャンセルされたチャットリクエストは Bedrock 送信前に中断します。
+- 同梱の AWS SDK パッケージを 3.1197.0 に更新し、小文字の `Output modalities` ヘッダーや `on the bedrock-runtime endpoint` 見出しに対応できるよう AWS モデルカード解析を更新しました。
+
 ## 2.2.0（2026-12-24）
 
 - 内蔵リストに Claude Sonnet 5.6 を追加し、公開済みの 1M context window、128K の最大出力、prompt caching、adaptive thinking 対応を適用しました。thinking をオフにできないため、**Off** を選ぶと low effort を使用します。

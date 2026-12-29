@@ -1,3 +1,4 @@
+// Loaded directly by Node strip-only TypeScript via scripts/*.mts; avoid parameter properties, enums, and namespaces.
 import { fromIni, fromWebToken } from '@aws-sdk/credential-providers';
 import type * as http from 'node:http';
 import { addAbortListener } from 'node:events';
@@ -13,6 +14,12 @@ const AWS_IDLE_TIMEOUT_MS = 300_000;
 const TUNNEL_SIGNAL = Symbol('tunnelSignal');
 const gunzipAsync = promisify(gunzip);
 const inflateAsync = promisify(inflate);
+
+export function redactAwsIdentity(message: string): string {
+    return message
+        .replace(/\bUser:\s*arn:[^\s]+/gi, 'User: [AWS principal redacted]')
+        .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email redacted]');
+}
 
 export const BEDROCK_CLIENT_SECURITY = {
     ignoreConfiguredEndpointUrls: true,
@@ -360,7 +367,11 @@ export class ConnectProxyHttpsAgent extends https.Agent {
         const opts = options as tls.ConnectionOptions & { host?: string; hostname?: string; port?: number | string; [TUNNEL_SIGNAL]?: AbortSignal };
         const signal = opts[TUNNEL_SIGNAL];
         const targetHost = opts.hostname || opts.host || 'localhost';
-        const targetPort = Number(opts.port) || 443;
+        const targetPort = opts.port === undefined || String(opts.port) === '' ? 443 : Number(opts.port);
+        if (!targetHost || /[\s\x00-\x1f\x7f]/.test(targetHost) || !Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65_535) {
+            callback?.(new Error('Invalid proxy CONNECT target host or port.'), undefined as unknown as net.Socket);
+            return null as unknown as net.Socket;
+        }
         const authority = `${formatAuthorityHost(targetHost)}:${targetPort}`;
         const servername = opts.servername ?? defaultServername(targetHost);
 

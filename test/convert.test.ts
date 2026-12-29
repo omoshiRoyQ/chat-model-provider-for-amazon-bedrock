@@ -171,6 +171,12 @@ describe('buildToolConfig', () => {
         expect(config?.toolChoice).toEqual({ any: {} });
     });
 
+    it('allowForcedToolChoice 為 false 時省略 toolChoice', () => {
+        const config = buildToolConfig([tool], vscode.LanguageModelChatToolMode.Required, [], false);
+        expect(config?.tools).toHaveLength(1);
+        expect(config?.toolChoice).toBeUndefined();
+    });
+
     it('沒有 tools 但歷史訊息含 toolUse 時，仍要帶 toolConfig（實測否則回 ValidationException）', () => {
         const history = toConverseMessages([user(text('go')), assistant(call('a')), user(result('a', text('A')))], makeLog(), true);
         const config = buildToolConfig(undefined, vscode.LanguageModelChatToolMode.Auto, history);

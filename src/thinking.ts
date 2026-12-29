@@ -3,6 +3,8 @@ import type { ThinkingStyle } from './models';
 
 /** Per-model thinking effort levels. `default` sends no parameters and lets the model use its default. */
 export type ThinkingEffort = 'default' | 'off' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+/** Documented model default effort levels reported on AWS model cards. */
+export type DefaultThinkingEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export const THINKING_EFFORTS: readonly ThinkingEffort[] = ['default', 'off', 'low', 'medium', 'high', 'xhigh', 'max'];
 
@@ -42,7 +44,16 @@ export function buildThinkingRequest(
     maxOutputTokens: number,
     toolChoiceRequired: boolean,
 ): ThinkingRequest {
-    if (effort === 'default' || style === 'none') {
+    if (style === 'none') {
+        return {};
+    }
+    if (effort === 'default') {
+        if (style === 'adaptive' && toolChoiceRequired) {
+            return {
+                fields: { thinking: { type: 'disabled' } },
+                note: 'Adaptive thinking cannot be combined with toolChoice=any; thinking is disabled for this request',
+            };
+        }
         return {};
     }
     switch (style) {
@@ -76,6 +87,12 @@ export function buildThinkingRequest(
                 return {
                     fields: { thinking: { type: 'adaptive' }, output_config: { effort: 'low' } },
                     note: 'This model cannot disable thinking; using effort=low instead of off',
+                };
+            }
+            if (style === 'adaptive' && toolChoiceRequired) {
+                return {
+                    fields: { thinking: { type: 'disabled' } },
+                    note: 'Adaptive thinking cannot be combined with toolChoice=any; thinking is disabled for this request',
                 };
             }
             return { fields: { thinking: { type: 'adaptive' }, output_config: { effort } } };

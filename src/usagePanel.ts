@@ -22,8 +22,6 @@ export class UsagePanel implements vscode.Disposable {
 
     constructor(
         private readonly actions: UsagePanelActions,
-        /** Called when the panel opens and again after it closes, so callers can poll only while it is visible. */
-        private readonly onVisibilityChange?: (open: boolean) => void,
     ) { }
 
     show(view: UsageView): void {
@@ -36,10 +34,8 @@ export class UsagePanel implements vscode.Disposable {
             });
             this.panel.onDidDispose(() => {
                 this.panel = undefined;
-                this.onVisibilityChange?.(false);
             });
             this.panel.webview.onDidReceiveMessage((m: PanelMessage) => this.onMessage(m));
-            this.onVisibilityChange?.(true);
         }
         this.render(view);
     }
@@ -116,7 +112,7 @@ function renderHtml(view: UsageView, nonce: string, cspSource: string): string {
         .map(
             (r) => `<tr>
   <td>${esc(r.name)}<div class="sub">${esc(r.invokeId)}</div></td>
-  <td>${esc(r.route)}</td>
+  <td>${esc(r.region ? `${r.region} · ${r.route}` : r.route)}</td>
   <td class="n">${num(r.requests)}</td>
   <td class="n">${num(r.inputTokens)}</td>
   <td class="n">${num(r.cacheReadTokens)}</td>
@@ -127,9 +123,20 @@ function renderHtml(view: UsageView, nonce: string, cspSource: string): string {
         )
         .join('\n');
     const empty = view.rows.length === 0 ? `<tr><td colspan="8" class="sub">${esc(t('No usage in this period yet.'))}</td></tr>` : '';
-    const tableInfo = view.table
-        ? esc(t('Price table: {0} (published {1}).', view.table.source, date(view.table.publicationDate)))
-        : esc(t('No price table for region {0}. Click "Update Prices" to download it.', view.region));
+    const tableLines: string[] = [];
+    if (view.tables || view.missingTableRegions) {
+        for (const info of view.tables ?? []) {
+            tableLines.push(esc(t('Price table ({0}): {1} (published {2}).', info.region, info.source, date(info.publicationDate))));
+        }
+        for (const missingRegion of view.missingTableRegions ?? []) {
+            tableLines.push(esc(t('No price table for region {0}. Click "Update Prices" to download it.', missingRegion)));
+        }
+    } else {
+        tableLines.push(view.table
+            ? esc(t('Price table: {0} (published {1}).', view.table.source, date(view.table.publicationDate)))
+            : esc(t('No price table for region {0}. Click "Update Prices" to download it.', view.region)));
+    }
+    const tableInfo = tableLines.join('<br>');
     const costNote = view.pricedAll ? '' : ` <span class="sub">${esc(t('(models without price data are excluded)'))}</span>`;
     return `<!DOCTYPE html>
 <html lang="${esc(vscode.env.language)}">

@@ -1,5 +1,8 @@
 import * as vscode from 'vscode';
+import { redactAwsIdentity } from './proxy';
 import operationErrorContext = require('./operationErrorContext.cjs');
+
+export { redactAwsIdentity };
 
 /** Include the call path in errors so the failing route can be identified. */
 export type CallPath = 'Native';
@@ -75,12 +78,6 @@ export function describeErrorForLog(error: unknown, modelId: string, path: CallP
     return `${summary} (${detail}) ${redactAwsIdentity(message)}`.trimEnd();
 }
 
-export function redactAwsIdentity(message: string): string {
-    return message
-        .replace(/\bUser:\s*arn:[^\s]+/gi, 'User: [AWS principal redacted]')
-        .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email redacted]');
-}
-
 /**
  * Converts an AWS error into a user-facing message.
  * Always includes the model ID, call path, and original AWS error code; credential errors also suggest `aws sso login`.
@@ -104,6 +101,14 @@ export function describeError(error: unknown, modelId: string, path: CallPath, p
             'bedrock:ListInferenceProfiles',
             e.region ?? 'unknown',
             detail,
+        );
+    }
+
+    if (code === 'ValidationException' && /data retention mode/i.test(e.message ?? '')) {
+        return vscode.l10n.t(
+            'This model requires AWS Bedrock data retention mode `aws_review` on your account (or an account approved for ZDR). Update the account-level data retention setting in AWS Bedrock or switch to an approved account, then try again. ({0}) {1}',
+            detail,
+            redactAwsIdentity(e.message ?? ''),
         );
     }
 

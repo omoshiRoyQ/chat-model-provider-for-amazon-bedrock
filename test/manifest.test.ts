@@ -149,7 +149,8 @@ describe('extension manifest and localization contract', () => {
         const manifest = readJson<{ scripts: Record<string, string> }>('package.json');
         const scripts = manifest.scripts;
 
-        expect(Object.keys(scripts)).toHaveLength(8);
+        expect(Object.keys(scripts)).toHaveLength(9);
+        expect(scripts.setup).toBe('pnpm install --frozen-lockfile');
         expect(scripts.typecheck).toBe('tsc --noEmit && tsc -p tsconfig.test.json');
         expect(scripts.test).toBe('vitest run');
         expect(scripts['check-model-cards']).toBeTruthy();

@@ -47,7 +47,7 @@ function clampInt(value: number | undefined, min: number, max: number, fallback:
     return value;
 }
 
-const isPrice = (v: unknown): v is number => typeof v === 'number' && v >= 0;
+const isPrice = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
 /**
  * Keeps only entries with non-negative numeric input and output values, and optional cacheRead and cacheWrite values

@@ -572,6 +572,31 @@ describe('CONNECT proxy routing and environment-variable isolation', () => {
         expect(requests).toEqual(['/same', '/final', '/cross']);
     });
 
+    it('rejects CONNECT targets with control characters, whitespace, or invalid ports before connecting', async () => {
+        const connection = vi.fn();
+        const proxyServer = http.createServer();
+        proxyServer.on('connection', connection);
+        const { port } = await listenServer(proxyServer);
+        const agent = new ConnectProxyHttpsAgent(parseProxyUrl(`http://127.0.0.1:${port}`)!);
+        try {
+            const invalidCases = [
+                { hostname: 'bedrock.us-west-2.amazonaws.com\r\nX-Injected: 1', port: 443 },
+                { hostname: 'bedrock.us-west-2.amazonaws.com extra', port: 443 },
+                { hostname: 'bedrock.us-west-2.amazonaws.com', port: 0 },
+                { hostname: 'bedrock.us-west-2.amazonaws.com', port: 70_000 },
+                { hostname: 'bedrock.us-west-2.amazonaws.com', port: Number.NaN },
+            ];
+            for (const target of invalidCases) {
+                await expect(new Promise((_resolve, reject) => {
+                    agent.createConnection(target, (err) => (err ? reject(err) : _resolve(undefined)));
+                })).rejects.toThrow('Invalid proxy CONNECT target host or port.');
+            }
+            expect(connection).not.toHaveBeenCalled();
+        } finally {
+            agent.destroy();
+        }
+    });
+
     it('surfaces HTTP 407 / non-2xx CONNECT rejection clearly', async () => {
         const rejectingProxy = http.createServer();
         rejectingProxy.on('connect', (_req, socket) => {

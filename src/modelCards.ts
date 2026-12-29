@@ -6,6 +6,7 @@
 
 import type { ThinkingStyle } from './models';
 import type { ModelPrice, RoutePrices, TokenPrice } from './pricing';
+import type { DefaultThinkingEffort } from './thinking';
 
 export const MODEL_CARD_BASE_URL = 'https://docs.aws.amazon.com/bedrock/latest/userguide/';
 /** Table of contents of the Bedrock user guide; lists every model-card page. */
@@ -22,6 +23,8 @@ export interface ModelCard {
     readonly converse?: boolean;
     /** Thinking format conservatively parsed from Anthropic model cards; undefined when unspecified or ambiguous. */
     readonly thinking?: ThinkingStyle;
+    /** Default effort level explicitly stated on Anthropic model cards (for example, `default: medium`); undefined when unspecified. */
+    readonly defaultEffort?: DefaultThinkingEffort;
     /** Input tokens above which long-context prices apply to the whole request (from the Pricing section). */
     readonly longContextThreshold?: number;
     /** Standard-tier commercial prices from the Pricing section; undefined when the card has no price table. */
@@ -117,14 +120,14 @@ function ids(cell: string | undefined, stripPrefix: boolean): string[] {
 
 function converseSupport(lines: readonly string[]): boolean | undefined {
     // Most vendors: the modality table has an API column whose rows read "<icon> Converse" or "<icon> Converse — Yes/No".
-    const modalities = table(lines, (header) => header.includes('Output Modalities'));
+    const modalities = table(lines, (header) => header.some((h) => h.toLowerCase() === 'output modalities'));
     const apiColumn = modalities?.header.findIndex((h) => h.includes('APIs supported')) ?? -1;
     const listed = modalities?.rows.map((r) => r[apiColumn] ?? '').find((c) => /\)\s*Converse(?:\s+[—–-]\s+(?:Yes|No))?$/.test(c));
     if (listed) {
         return listed.includes('icon-yes.png');
     }
-    // Claude layout: a separate table of API columns under this heading.
-    const heading = lines.findIndex((l) => l.includes('APIs supported on `bedrock-runtime` endpoint'));
+    // Claude and GPT-6 layout: a separate table of API columns under this heading (with or without "the").
+    const heading = lines.findIndex((l) => /APIs supported on (?:the )?`bedrock-runtime` endpoint/i.test(l));
     const apis = heading >= 0 ? table(lines.slice(heading), (header) => header.includes('Converse')) : undefined;
     const cell = apis?.rows[0]?.[apis.header.indexOf('Converse')];
     return cell ? cell.includes('icon-yes.png') : undefined;
@@ -163,12 +166,23 @@ function parseReasoningThinking(markdown: string, runtimeIds: readonly string[])
     return undefined;
 }
 
+const DEFAULT_EFFORTS = new Set<string>(['low', 'medium', 'high', 'xhigh', 'max']);
+
+function parseDefaultEffort(markdown: string, runtimeIds: readonly string[]): DefaultThinkingEffort | undefined {
+    if (!runtimeIds.some((id) => id.startsWith('anthropic.'))) {
+        return undefined;
+    }
+    const line = /\*\*Reasoning:\*\*\s*([^\n]+)/.exec(markdown)?.[1];
+    const match = line ? /\bdefault:\s*(low|medium|high|xhigh|max)\b/i.exec(line)?.[1]?.toLowerCase() : undefined;
+    return match && DEFAULT_EFFORTS.has(match) ? (match as DefaultThinkingEffort) : undefined;
+}
+
 export function parseModelCard(card: string, markdown: string): ModelCard {
     const lines = markdown.split(/\r?\n/);
     const { pricing, longContextThreshold } = parseCardPricing(markdown);
 
-    const modalities = table(lines, (header) => header.includes('Output Modalities'));
-    const outputColumn = modalities?.header.indexOf('Output Modalities') ?? -1;
+    const modalities = table(lines, (header) => header.some((h) => h.toLowerCase() === 'output modalities'));
+    const outputColumn = modalities?.header.findIndex((h) => h.toLowerCase() === 'output modalities') ?? -1;
     const textOutput = modalities?.rows.some((r) => /icon-yes\.png\)\s*Text(?:\s+[—–-]\s+Yes)?$/.test(r[outputColumn] ?? '')) ?? false;
 
     const access = table(lines, (header) => header.includes('Model ID'));
@@ -184,6 +198,7 @@ export function parseModelCard(card: string, markdown: string): ModelCard {
 
     const runtimeIdList = [...runtimeIds];
     const thinking = parseReasoningThinking(markdown, runtimeIdList);
+    const defaultEffort = parseDefaultEffort(markdown, runtimeIdList);
 
     return {
         card,
@@ -193,6 +208,7 @@ export function parseModelCard(card: string, markdown: string): ModelCard {
         textOutput,
         converse: converseSupport(lines),
         ...(thinking ? { thinking } : {}),
+        ...(defaultEffort ? { defaultEffort } : {}),
         ...(pricing ? { pricing } : {}),
         ...(longContextThreshold !== undefined ? { longContextThreshold } : {}),
     };

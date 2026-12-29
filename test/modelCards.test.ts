@@ -200,6 +200,37 @@ describe('parseModelCard', () => {
         });
     });
 
+    it('reads sentence-case modality headers and "on the bedrock-runtime endpoint" headings (observed 2026-12-28)', () => {
+        // Excerpt of model-card-openai-gpt-6-luna / model-card-openai-gpt-6-sol fetched on 2026-12-28.
+        const gpt6 = `
++ **Context window:** 1,050,000 tokens
++ **Max output tokens:** 128,000
+
+| **Input modalities** | **Output modalities** | 
+| --- | --- | 
+| ${YES} Image — Yes | ${NO} Image — No | 
+| ${YES} Text — Yes | ${YES} Text — Yes | 
+
+**APIs supported on the \`bedrock-runtime\` endpoint**
+
+| **Messages** | **Responses** | **Chat Completions** | **Converse** | **Invoke** | 
+| --- | --- | --- | --- | --- | 
+| ${NO} No | ${YES} Yes | ${YES} Yes | ${YES} Yes | ${YES} Yes | 
+
+| **Endpoint** | **Model ID** | **In-Region endpoint URL** | **Geo inference ID** | **Global inference ID** | 
+| --- | --- | --- | --- | --- | 
+| bedrock-runtime | openai.gpt-6-luna | Not supported | us.openai.gpt-6-luna | global.openai.gpt-6-luna | 
+`;
+        expect(parseModelCard('model-card-openai-gpt-6-luna', gpt6)).toEqual({
+            card: 'model-card-openai-gpt-6-luna',
+            runtimeIds: ['openai.gpt-6-luna'],
+            contextWindow: 1_050_000,
+            maxOutputTokens: 128_000,
+            textOutput: true,
+            converse: true,
+        });
+    });
+
     it('missing fields stay undefined', () => {
         expect(parseModelCard('model-card-x', 'no tables here')).toEqual({ card: 'model-card-x', runtimeIds: [], contextWindow: undefined, maxOutputTokens: undefined, textOutput: false });
     });
@@ -221,15 +252,23 @@ describe('parseModelCard', () => {
         )).thinking).toBe('adaptive');
         expect(parseModelCard('model-card-haiku-5-5', claudeCard(
             'Supported (adaptive thinking is on by default and can be turned off; effort level configurable — low, medium, high, xhigh, max; default: medium)',
-        )).thinking).toBe('adaptive');
+        ))).toMatchObject({ thinking: 'adaptive', defaultEffort: 'medium' });
         expect(parseModelCard('model-card-sonnet-5-5', claudeCard(
             'Supported (adaptive thinking is on by default; `thinking.type: "disabled"` is not supported, so use `"between_tools"` to turn off up-front thinking)',
         )).thinking).toBe('adaptiveAlways');
         expect(parseModelCard('model-card-sonnet-5-6', claudeCard(
             'Supported (adaptive thinking is always on and cannot be disabled; effort level configurable — low, medium, high, xhigh, max; default: medium)',
-        )).thinking).toBe('adaptiveAlways');
+        ))).toMatchObject({ thinking: 'adaptiveAlways', defaultEffort: 'medium' });
+        expect(parseModelCard('model-card-fable-5-2', claudeCard(
+            'Supported (adaptive thinking is always on and cannot be disabled; effort level configurable — low, medium, high, xhigh, max; default: high)',
+        ))).toMatchObject({ thinking: 'adaptiveAlways', defaultEffort: 'high' });
         // Plain Supported (extended thinking) and non-Anthropic cards stay undefined.
         expect(parseModelCard('model-card-haiku-4-5', claudeCard('Supported')).thinking).toBeUndefined();
+        expect(parseModelCard('model-card-haiku-4-5', claudeCard('Supported')).defaultEffort).toBeUndefined();
+        expect(parseModelCard('model-card-other', claudeCard(
+            'Supported (adaptive thinking is always on and cannot be disabled; default: high)',
+            'vendor.other-model',
+        )).defaultEffort).toBeUndefined();
         expect(parseModelCard('model-card-other', claudeCard(
             'Supported (adaptive thinking is always on and cannot be disabled)',
             'vendor.other-model',
@@ -732,5 +771,94 @@ describe('ModelCardStore', () => {
         const legacyStore = new ModelCardStore(legacy, backing());
         expect(legacyStore.limits().size).toBe(0);
         expect(legacyStore.needsRefresh([LLAMA], 2_000)).toBe(true);
+    });
+
+    it('merges concurrent refreshes with the same force and proxyUrl, but queues a forced or different-proxy refresh', async () => {
+        let releaseFirst!: () => void;
+        let firstStarted!: () => void;
+        const firstGate = new Promise<void>((resolveGate) => {
+            releaseFirst = resolveGate;
+        });
+        const started = new Promise<void>((resolveStart) => {
+            firstStarted = resolveStart;
+        });
+        let indexCalls = 0;
+        const fetchMock = vi.spyOn(proxy, 'fetchHttpsText').mockImplementation(async (url: string) => {
+            if (url === MODEL_CARD_INDEX_URL) {
+                indexCalls++;
+                if (indexCalls === 1) {
+                    firstStarted();
+                    await firstGate;
+                }
+            }
+            const body = pages[url];
+            if (body === undefined) {
+                throw new Error(`HTTP 404 Not Found (${url})`);
+            }
+            return body;
+        });
+
+        const store = new ModelCardStore(memento(), backing());
+        const first = store.refresh([LLAMA], 1_000, false, 'http://proxy-a:8080');
+        await started;
+
+        const same = store.refresh([LLAMA], 1_500, false, 'http://proxy-a:8080');
+        expect(same).toBe(first);
+
+        const forced = store.refresh([], 2_000, true, 'http://proxy-a:8080');
+        expect(forced).not.toBe(first);
+
+        const otherProxy = store.refresh([], 2_500, true, 'http://proxy-b:8080');
+        expect(otherProxy).not.toBe(forced);
+
+        releaseFirst();
+        await expect(Promise.all([first, same, forced, otherProxy])).resolves.toEqual([
+            { fetched: 2, failed: [] },
+            { fetched: 2, failed: [] },
+            { fetched: 2, failed: [] },
+            { fetched: 2, failed: [] },
+        ]);
+
+        const indexProxyCalls = fetchMock.mock.calls
+            .filter(([url]) => url === MODEL_CARD_INDEX_URL)
+            .map(([, opts]) => opts?.proxyUrl);
+        expect(indexProxyCalls).toEqual(['http://proxy-a:8080', 'http://proxy-a:8080', 'http://proxy-b:8080']);
+    });
+
+    it('still runs a queued refresh with a new proxyUrl when the preceding refresh fails', async () => {
+        let releaseFirst!: () => void;
+        let firstStarted!: () => void;
+        const firstGate = new Promise<void>((resolveGate) => {
+            releaseFirst = resolveGate;
+        });
+        const started = new Promise<void>((resolveStart) => {
+            firstStarted = resolveStart;
+        });
+        let indexCalls = 0;
+        vi.spyOn(proxy, 'fetchHttpsText').mockImplementation(async (url: string) => {
+            if (url === MODEL_CARD_INDEX_URL) {
+                indexCalls++;
+                if (indexCalls === 1) {
+                    firstStarted();
+                    await firstGate;
+                    throw new Error('old proxy failed');
+                }
+            }
+            const body = pages[url];
+            if (body === undefined) {
+                throw new Error(`HTTP 404 Not Found (${url})`);
+            }
+            return body;
+        });
+
+        const store = new ModelCardStore(memento(), backing());
+        const first = store.refresh([LLAMA], 1_000, false, 'http://bad-proxy:8080');
+        await started;
+        const second = store.refresh([LLAMA], 2_000, false, 'http://good-proxy:8080');
+        releaseFirst();
+
+        await expect(first).rejects.toThrow('old proxy failed');
+        await expect(second).resolves.toEqual({ fetched: 2, failed: [] });
+        expect(store.limits().get(LLAMA)).toMatchObject({ contextWindow: 128_000 });
     });
 });

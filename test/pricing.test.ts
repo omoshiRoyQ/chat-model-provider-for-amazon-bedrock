@@ -146,6 +146,37 @@ describe('parseOffer', () => {
             },
         });
     });
+
+    it('OpenAI GPT-5.5：cached_input_tokens 解析為 cacheReadPerM，不覆寫 inputPerM', () => {
+        // Sample format from AWS public price file us-east-1/index.json (2026-12-22 release).
+        const gpt55Items = [
+            product('g1', 'OpenAI GPT-5.5 (Amazon Bedrock Edition)', 'USE1-MP:USE1_input_tokens_standard-Units', '5.5'),
+            product('g2', 'OpenAI GPT-5.5 (Amazon Bedrock Edition)', 'USE1-MP:USE1_output_tokens_standard-Units', '27.5'),
+            product('g3', 'OpenAI GPT-5.5 (Amazon Bedrock Edition)', 'USE1-MP:USE1_cached_input_tokens_standard-Units', '0.55'),
+            product('g4', 'OpenAI GPT-5.5 (Amazon Bedrock Edition)', 'USE1-MP:USE1_input_tokens_long_ctx_standard-Units', '11'),
+            product('g5', 'OpenAI GPT-5.5 (Amazon Bedrock Edition)', 'USE1-MP:USE1_output_tokens_long_ctx_standard-Units', '41.25'),
+            product('g6', 'OpenAI GPT-5.5 (Amazon Bedrock Edition)', 'USE1-MP:USE1_cached_input_tokens_long_ctx_standard-Units', '1.1'),
+        ];
+        const parsed = parseOffer(
+            {
+                publicationDate: '2026-12-22T00:00:00Z',
+                products: Object.fromEntries(gpt55Items.map((i) => i.product)),
+                terms: { OnDemand: Object.fromEntries(gpt55Items.map((i) => i.term)) },
+            },
+            'us-east-1',
+            'test',
+        );
+        expect(parsed.models['OpenAI GPT-5.5'].geo).toEqual({
+            inputPerM: 5.5,
+            outputPerM: 27.5,
+            cacheReadPerM: 0.55,
+            longContext: {
+                inputPerM: 11,
+                outputPerM: 41.25,
+                cacheReadPerM: 1.1,
+            },
+        });
+    });
 });
 
 describe('priceUrl', () => {
@@ -186,6 +217,24 @@ describe('lookupPrice / estimateCost', () => {
 
     it('名稱帶「Anthropic 」前綴（找不到 foundation model 時）也能比對', () => {
         expect(lookupPrice(TABLE, {}, NO_CARDS, 'anthropic.claude-3-sonnet-20240229-v1:0', 'Anthropic Claude 3 Sonnet', 'Geo')?.price).toEqual({ inputPerM: 3, outputPerM: 15 });
+    });
+
+    it('OpenAI GPT 名稱精確比對：支援 GPT 5.4／5.5／GPT-6 Astra，不誤中 Daybreak 專線', () => {
+        const openaiTable: PriceTable = {
+            region: 'us-east-1',
+            publicationDate: '2026-12-22T00:00:00Z',
+            source: 'test',
+            models: {
+                'OpenAI GPT-5.4': { geo: { inputPerM: 2.75, outputPerM: 16.5 }, global: { inputPerM: 2.5, outputPerM: 15 } },
+                'OpenAI GPT-5.5': { geo: { inputPerM: 5.5, outputPerM: 27.5 }, global: { inputPerM: 5, outputPerM: 25 } },
+                'OpenAI GPT-6 Astra': { geo: { inputPerM: 11, outputPerM: 55 }, global: { inputPerM: 10, outputPerM: 50 } },
+                'OpenAI Daybreak Blue: GPT-5.6 Sol': { geo: { inputPerM: 99, outputPerM: 99 }, global: { inputPerM: 99, outputPerM: 99 } },
+            },
+        };
+        expect(lookupPrice(openaiTable, {}, NO_CARDS, 'openai.gpt-5.4', 'GPT 5.4', 'Geo')).toEqual({ price: { inputPerM: 2.75, outputPerM: 16.5 }, source: 'table' });
+        expect(lookupPrice(openaiTable, {}, NO_CARDS, 'openai.gpt-5.5', 'GPT 5.5', 'Global')).toEqual({ price: { inputPerM: 5, outputPerM: 25 }, source: 'table' });
+        expect(lookupPrice(openaiTable, {}, NO_CARDS, 'openai.gpt-6-astra', 'GPT-6 Astra', 'Global')).toEqual({ price: { inputPerM: 10, outputPerM: 50 }, source: 'table' });
+        expect(lookupPrice(openaiTable, {}, NO_CARDS, 'openai.gpt-5.6-sol', 'GPT-5.6 Sol', 'Geo')).toBeUndefined();
     });
 
     it('1M 輸入、100K 輸出的費用', () => {
@@ -237,13 +286,17 @@ describe('estimateModelCost', () => {
 
 describe('readCustomPricing', () => {
     // Field names and the rule that malformed entries are ignored come from the user's design (2026-10-03).
-    it('cacheRead 與 cacheWrite 為選填；格式錯誤的項目整筆忽略', () => {
+    it('cacheRead 與 cacheWrite 為選填；格式錯誤與非有限數值的項目整筆忽略', () => {
         expect(
             readCustomPricing({
                 a: { input: 5, output: 20 },
                 b: { input: 5, output: 20, cacheRead: 0.5, cacheWrite: 6 },
                 c: { input: 5, output: 20, cacheRead: -1 },
                 d: { input: 5, output: 20, cacheWrite: '6' },
+                e: { input: Infinity, output: 20 },
+                f: { input: 5, output: -Infinity },
+                g: { input: NaN, output: 20 },
+                h: { input: 5, output: 20, cacheRead: Infinity },
             }),
         ).toEqual({
             a: { inputPerM: 5, outputPerM: 20 },

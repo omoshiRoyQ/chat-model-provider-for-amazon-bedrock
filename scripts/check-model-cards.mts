@@ -4,19 +4,16 @@
 import { parseArgs } from 'node:util';
 import { BedrockClient, ListInferenceProfilesCommand } from '@aws-sdk/client-bedrock';
 import { BedrockRuntimeClient, ConverseStreamCommand, type ConverseStreamCommandInput } from '@aws-sdk/client-bedrock-runtime';
-import { fromIni } from '@aws-sdk/credential-providers';
 import { CATALOG, type ThinkingStyle } from '../src/models.ts';
 import { converseCacheModelIds, MODEL_CARD_INDEX_URL, modelCardNames, modelCardUrl, parseModelCard, PROMPT_CACHING_URL, type ModelCard } from '../src/modelCards.ts';
+import { BEDROCK_CLIENT_SECURITY, createAwsRequestHandler, createNamedProfileCredentials, fetchHttpsText, redactAwsIdentity } from '../src/proxy.ts';
 
 const CONCURRENCY = 6;
+const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 const { values: args } = parseArgs({ options: { profile: { type: 'string' }, region: { type: 'string' } } });
 
-async function fetchText(url: string): Promise<string> {
-    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    if (!response.ok) {
-        throw new Error(`HTTP ${response.status} ${response.statusText} (${url})`);
-    }
-    return response.text();
+function fetchText(url: string): Promise<string> {
+    return fetchHttpsText(url, { timeoutMs: 30_000, maxBytes: MAX_DOWNLOAD_BYTES });
 }
 
 const isClaudeOrGpt = (id: string) => id.startsWith('anthropic.') || id.startsWith('openai.');
@@ -27,15 +24,25 @@ const entryLine = (id: string, e: { card: string; contextWindow?: number; maxOut
 
 /** Profile IDs are `<route>.<model ID>`; prefer a geo profile, then global, then the bare ID for on-demand models. */
 async function invokeIds(profile: string, region: string): Promise<(baseId: string) => string> {
-    const client = new BedrockClient({ region, credentials: fromIni({ profile }) });
+    const handler = createAwsRequestHandler(undefined);
+    const client = new BedrockClient({
+        ...BEDROCK_CLIENT_SECURITY,
+        region,
+        requestHandler: handler,
+        credentials: createNamedProfileCredentials(profile, handler, () => Promise.resolve(region)),
+    });
     const ids: string[] = [];
-    let nextToken: string | undefined;
-    do {
-        const page = await client.send(new ListInferenceProfilesCommand({ typeEquals: 'SYSTEM_DEFINED', maxResults: 100, nextToken }));
-        ids.push(...(page.inferenceProfileSummaries ?? []).flatMap((p) => (p.status === 'ACTIVE' && p.inferenceProfileId ? [p.inferenceProfileId] : [])));
-        nextToken = page.nextToken;
-    } while (nextToken);
-    client.destroy();
+    try {
+        let nextToken: string | undefined;
+        do {
+            const page = await client.send(new ListInferenceProfilesCommand({ typeEquals: 'SYSTEM_DEFINED', maxResults: 100, nextToken }));
+            ids.push(...(page.inferenceProfileSummaries ?? []).flatMap((p) => (p.status === 'ACTIVE' && p.inferenceProfileId ? [p.inferenceProfileId] : [])));
+            nextToken = page.nextToken;
+        } while (nextToken);
+    } finally {
+        client.destroy();
+        handler.destroy();
+    }
     return (baseId) => {
         const matches = ids.filter((id) => id.slice(id.indexOf('.') + 1) === baseId);
         return matches.find((id) => !id.startsWith('global.')) ?? matches[0] ?? baseId;
@@ -133,6 +140,10 @@ await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
     }
 }));
 cards.sort((a, b) => a.card.localeCompare(b.card));
+if (cards.length > 0 && cards.every((c) => !c.textOutput)) {
+    console.error(`All ${cards.length} model cards parsed as textOutput=false; AWS model-card table format may have changed (update src/modelCards.ts).`);
+    process.exit(1);
+}
 const cardByName = new Map(cards.map((c) => [c.card, c]));
 const catalog = Object.entries(CATALOG);
 
@@ -149,6 +160,9 @@ for (const [id, entry] of catalog) {
     const card = cardByName.get(entry.card);
     if (!card) {
         continue;
+    }
+    if (!card.textOutput) {
+        unparsed.push(`${card.card}: textOutput parsed as false for CATALOG model ${id} (table format may have changed)`);
     }
     const onRuntime = card.runtimeIds.includes(id);
     if (entry.nativeUnsupported && onRuntime) {
@@ -169,36 +183,55 @@ const otherVendors = cards.filter((c) => c.textOutput && c.runtimeIds.length > 0
 const additions: string[] = [];
 // sv-SE formats the local date as YYYY-MM-DD.
 const date = new Date().toLocaleDateString('sv-SE');
-const probe = args.profile && args.region
-    ? { profile: args.profile, region: args.region, runtime: new BedrockRuntimeClient({ region: args.region, credentials: fromIni({ profile: args.profile }) }) }
-    : undefined;
-let invokeIdOf: ((baseId: string) => string) | undefined;
-if (probe && toAdd.length > 0) {
-    try {
-        invokeIdOf = await invokeIds(probe.profile, probe.region);
-    } catch (error) {
-        console.error(`Cannot list inference profiles: ${(error as Error).name}: ${(error as Error).message}\nIf SSO has expired, run aws sso login --profile ${probe.profile}`);
-        process.exit(1);
+const probe = (() => {
+    if (!args.profile || !args.region) {
+        return undefined;
     }
-}
-for (const card of toAdd) {
-    for (const id of card.runtimeIds.filter(isClaudeOrGpt)) {
-        if (!probe || !invokeIdOf) {
-            additions.push(entryLine(id, { ...card, thinking: 'TODO', promptCache: promptCacheOf(id) }));
-            continue;
-        }
-        const invokeId = invokeIdOf(id);
+    const handler = createAwsRequestHandler(undefined);
+    const region = args.region;
+    return {
+        profile: args.profile,
+        region,
+        handler,
+        runtime: new BedrockRuntimeClient({
+            ...BEDROCK_CLIENT_SECURITY,
+            region,
+            requestHandler: handler,
+            credentials: createNamedProfileCredentials(args.profile, handler, () => Promise.resolve(region)),
+        }),
+    };
+})();
+try {
+    let invokeIdOf: ((baseId: string) => string) | undefined;
+    if (probe && toAdd.length > 0) {
         try {
-            const { style, notes } = await probeThinking(probe.runtime, invokeId);
-            additions.push(`// Verified ${date} with ConverseStream (${probe.region}, ${invokeId}): ${notes.join(', ')}\n      ${entryLine(id, { ...card, thinking: style, promptCache: promptCacheOf(id) })}`);
+            invokeIdOf = await invokeIds(probe.profile, probe.region);
         } catch (error) {
-            const e = error as { name?: string; message?: string };
-            additions.push(`${id}: cannot probe (${invokeId}, ${e.name}: ${e.message}); ask the user
-      ${entryLine(id, { ...card, thinking: 'TODO', promptCache: promptCacheOf(id) })}`);
+            console.error(`Cannot list inference profiles: ${(error as Error).name}: ${redactAwsIdentity((error as Error).message)}\nIf SSO has expired, run aws sso login --profile ${probe.profile}`);
+            process.exit(1);
         }
     }
+    for (const card of toAdd) {
+        for (const id of card.runtimeIds.filter(isClaudeOrGpt)) {
+            if (!probe || !invokeIdOf) {
+                additions.push(entryLine(id, { ...card, thinking: 'TODO', promptCache: promptCacheOf(id) }));
+                continue;
+            }
+            const invokeId = invokeIdOf(id);
+            try {
+                const { style, notes } = await probeThinking(probe.runtime, invokeId);
+                additions.push(`// Verified ${date} with ConverseStream (${probe.region}, ${invokeId}): ${notes.join(', ')}\n      ${entryLine(id, { ...card, thinking: style, promptCache: promptCacheOf(id) })}`);
+            } catch (error) {
+                const e = error as { name?: string; message?: string };
+                additions.push(`${id}: cannot probe (${invokeId}, ${e.name}: ${redactAwsIdentity(e.message ?? '')}); ask the user
+      ${entryLine(id, { ...card, thinking: 'TODO', promptCache: promptCacheOf(id) })}`);
+            }
+        }
+    }
+} finally {
+    probe?.runtime.destroy();
+    probe?.handler.destroy();
 }
-probe?.runtime.destroy();
 
 function section(title: string, lines: readonly string[]): void {
     console.log(`\n## ${title} (${lines.length})`);

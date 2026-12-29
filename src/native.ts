@@ -87,17 +87,29 @@ export class NativeConverseClient implements vscode.Disposable {
             /** Model-specific parameters such as thinking, passed through in additionalModelRequestFields. */
             additionalFields?: Record<string, Document>;
             maxTokens?: number;
+            /** Optional callback invoked with the resolved AWS region actually used for this request. */
+            onRegion?: (region: string) => void;
         },
         onPart: (part: StreamPart) => void,
         token: vscode.CancellationToken,
     ): Promise<TokenUsage | undefined> {
+        if (token.isCancellationRequested) {
+            return undefined;
+        }
         let usage: TokenUsage | undefined;
         const abort = new AbortController();
         const cancel = token.onCancellationRequested(() => abort.abort());
         // Store in-progress toolUse blocks by contentBlockIndex.
         const pendingTools = new Map<number, { callId: string; name: string; input: string }>();
         try {
-            const response = await this.getClient(params.profile, params.region, params.proxyUrl ?? '').send(
+            const client = this.getClient(params.profile, params.region, params.proxyUrl ?? '');
+            if (params.onRegion) {
+                const resolvedRegion = params.region || (await client.config.region().catch(() => ''));
+                if (resolvedRegion) {
+                    params.onRegion(resolvedRegion);
+                }
+            }
+            const response = await client.send(
                 new ConverseStreamCommand({
                     modelId: params.modelId,
                     messages: params.messages,

@@ -50,12 +50,13 @@ export function buildToolConfig(
     tools: readonly vscode.LanguageModelChatTool[] | undefined,
     toolMode: vscode.LanguageModelChatToolMode,
     messages: readonly Message[],
+    allowForcedToolChoice = true,
 ): ToolConfiguration | undefined {
     if (tools && tools.length > 0) {
         return {
             tools: toConverseTools(tools),
             // Required maps to Converse's any (call at least one tool); Auto is the Converse default and need not be specified.
-            toolChoice: toolMode === vscode.LanguageModelChatToolMode.Required ? { any: {} } : undefined,
+            toolChoice: allowForcedToolChoice && toolMode === vscode.LanguageModelChatToolMode.Required ? { any: {} } : undefined,
         };
     }
     const usedNames = collectToolNames(messages);

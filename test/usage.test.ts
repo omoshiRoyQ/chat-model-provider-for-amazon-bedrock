@@ -7,9 +7,11 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
 import { activate } from '../src/extension';
-import { createSharedModelCardBacking, createSharedPriceBacking, FileSharedModelCardBacking, FileSharedPriceBacking } from '../src/sharedStorage';
-import { addUsage, currentPeriodStart, isLongContext, nextResetAt, totalInputTokens, type UsagePeriod, UsageStore } from '../src/usage';
-import { createSharedUsageBacking, FileSharedUsageBacking, MAX_TIMEOUT_MS, ResetTimer, resolveDefaultProfileStorageDir } from '../src/usageStorage';
+import type { PriceTable } from '../src/pricing';
+import { createSharedModelCardBacking, createSharedPriceBacking, FileSharedModelCardBacking, FileSharedPriceBacking, resolveDefaultProfileStorageDir } from '../src/sharedStorage';
+import { addUsage, currentPeriodStart, isLongContext, nextResetAt, resolveUsageEntry, totalInputTokens, type UsagePeriod, usageEntryKey, usageRegions, UsageStore } from '../src/usage';
+import { createSharedUsageBacking, FileSharedUsageBacking, MAX_TIMEOUT_MS, ResetTimer } from '../src/usageStorage';
+import { buildUsageView } from '../src/usageView';
 
 /**
  * Expected values come from the user's reset rules (2026-09-26): choose a day from 1 to 31 and a UTC hour;
@@ -93,6 +95,118 @@ describe('addUsage', () => {
         p = addUsage(p, 'm', info, tokens(100, 1));
         expect(p.models.m).toMatchObject({ inputTokens: 300_100, outputTokens: 11, requests: 2 });
         expect(p.models.m.longContext).toEqual({ inputTokens: 300_000, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, requests: 1 });
+    });
+
+    it('records distinct regions under separate keys while keeping legacy records intact and round-tripping boundary IDs', () => {
+        const base = { name: 'Claude Opus 5.6', baseId: 'anthropic.claude-opus-5-6', route: 'Geo' as const };
+        const invokeId = 'us.anthropic.claude-opus-5-6';
+        // Start from a legacy version-1 period whose entry has no region field.
+        let p: UsagePeriod = {
+            periodStart: '2026-12-01T00:00:00.000Z',
+            models: {
+                [invokeId]: { ...base, inputTokens: 100, outputTokens: 10, requests: 1 },
+            },
+        };
+        p = addUsage(p, invokeId, { ...base, region: 'us-west-2' }, tokens(200, 20));
+        p = addUsage(p, invokeId, { ...base, region: 'us-east-1' }, tokens(300, 30));
+        p = addUsage(p, invokeId, { ...base, region: ' us-east-1 ' }, tokens(50, 5));
+        // Boundary invokeId containing separator and version characters round-trips verbatim.
+        const specialId = 'us.vendor.model-v1:0|alt';
+        p = addUsage(p, specialId, { name: 'Special', baseId: 'vendor.model-v1:0|alt', route: 'In-Region', region: 'ap-northeast-1' }, tokens(10, 2));
+
+        expect(p.models[invokeId]).toMatchObject({ inputTokens: 100, outputTokens: 10, requests: 1 });
+        expect(p.models[usageEntryKey(invokeId, 'us-west-2')]).toMatchObject({ region: 'us-west-2', invokeId, inputTokens: 200, outputTokens: 20, requests: 1 });
+        expect(p.models[usageEntryKey(invokeId, 'us-east-1')]).toMatchObject({ region: 'us-east-1', invokeId, inputTokens: 350, outputTokens: 35, requests: 2 });
+        expect(resolveUsageEntry(invokeId, p.models[invokeId])).toEqual({ invokeId });
+        expect(resolveUsageEntry(usageEntryKey(specialId, 'ap-northeast-1'), p.models[usageEntryKey(specialId, 'ap-northeast-1')])).toEqual({
+            invokeId: specialId,
+            region: 'ap-northeast-1',
+        });
+        // Entries with a region-prefixed key but omitted invokeId still recover the clean invokeId.
+        expect(resolveUsageEntry('us-east-1|us.anthropic.claude-opus-5-6', { region: 'us-east-1' })).toEqual({
+            invokeId: 'us.anthropic.claude-opus-5-6',
+            region: 'us-east-1',
+        });
+        expect(usageRegions(p)).toEqual(['ap-northeast-1', 'us-east-1', 'us-west-2']);
+    });
+});
+
+describe('buildUsageView per-region pricing contract', () => {
+    const makeTable = (region: string, geoInput: number, geoOutput: number): PriceTable => ({
+        region,
+        publicationDate: `2026-12-22T00:00:00Z`,
+        source: `https://example.invalid/${region}/index.json`,
+        models: {
+            'Claude Opus 5.6': {
+                geo: { inputPerM: geoInput, outputPerM: geoOutput },
+                global: { inputPerM: geoInput, outputPerM: geoOutput },
+            },
+        },
+    });
+
+    it('prices each row using its own region table, falls back legacy rows to active region, and reports present/missing tables', () => {
+        const invokeId = 'us.anthropic.claude-opus-5-6';
+        const base = { name: 'Claude Opus 5.6', baseId: 'anthropic.claude-opus-5-6', route: 'Geo' as const };
+        let period: UsagePeriod = {
+            periodStart: '2026-12-01T00:00:00.000Z',
+            models: {
+                // Legacy row without region: should fall back to the currently active region (us-east-1).
+                [invokeId]: { ...base, inputTokens: 1_000_000, outputTokens: 0, requests: 1 },
+            },
+        };
+        period = addUsage(period, invokeId, { ...base, region: 'us-west-2' }, tokens(2_000_000, 0));
+        period = addUsage(period, invokeId, { ...base, region: 'ap-northeast-1' }, tokens(500_000, 0));
+
+        // Synthetic distinct rates ($4.40 vs $5.00 per 1M input) verify positive/negative region table selection.
+        const tables = new Map<string, PriceTable>([
+            ['us-east-1', makeTable('us-east-1', 4.4, 22)],
+            ['us-west-2', makeTable('us-west-2', 5.0, 25)],
+        ]);
+        const view = buildUsageView('work', 'us-east-1', period, utc('2027-01-01T00:00:00'), (r) => tables.get(r), {}, new Map());
+
+        const westRow = view.rows.find((r) => r.region === 'us-west-2');
+        const legacyRow = view.rows.find((r) => r.region === undefined);
+        const tokyoRow = view.rows.find((r) => r.region === 'ap-northeast-1');
+
+        expect(westRow).toMatchObject({ invokeId, region: 'us-west-2', priceSource: 'table' });
+        expect(westRow?.cost).toBeCloseTo(10.0, 10);
+        expect(legacyRow).toMatchObject({ invokeId, priceSource: 'table' });
+        expect(legacyRow?.region).toBeUndefined();
+        expect(legacyRow?.cost).toBeCloseTo(4.4, 10);
+        expect(tokyoRow).toMatchObject({ invokeId, region: 'ap-northeast-1', cost: undefined, priceSource: undefined });
+        expect(view.totalCost).toBeCloseTo(14.4, 10);
+        expect(view.pricedAll).toBe(false);
+        expect(view.table).toEqual({ publicationDate: '2026-12-22T00:00:00Z', source: 'https://example.invalid/us-east-1/index.json' });
+        expect(view.tables?.map((t) => t.region)).toEqual(['us-east-1', 'us-west-2']);
+        expect(view.missingTableRegions).toEqual(['ap-northeast-1']);
+    });
+
+    it('does not apply a single static PriceTable from another region to a region-tagged row', () => {
+        const invokeId = 'us.anthropic.claude-opus-5-6';
+        const base = { name: 'Claude Opus 5.6', baseId: 'anthropic.claude-opus-5-6', route: 'Geo' as const };
+        const period = addUsage({ periodStart: '2026-12-01T00:00:00.000Z', models: {} }, invokeId, { ...base, region: 'us-west-2' }, tokens(1_000_000, 0));
+
+        const eastOnly = makeTable('us-east-1', 4.4, 22);
+        const view = buildUsageView('work', 'us-east-1', period, utc('2027-01-01T00:00:00'), eastOnly, {}, new Map());
+
+        expect(view.rows[0]).toMatchObject({ invokeId, region: 'us-west-2', cost: undefined });
+        expect(view.pricedAll).toBe(false);
+        expect(view.missingTableRegions).toEqual(['us-west-2']);
+    });
+
+    it('still prices region-tagged rows when the active region is not yet known', () => {
+        const invokeId = 'us.anthropic.claude-opus-5-6';
+        const base = { name: 'Claude Opus 5.6', baseId: 'anthropic.claude-opus-5-6', route: 'Geo' as const };
+        const period = addUsage({ periodStart: '2026-12-01T00:00:00.000Z', models: {} }, invokeId, { ...base, region: 'us-west-2' }, tokens(1_000_000, 0));
+        const west = makeTable('us-west-2', 4.4, 22);
+
+        const view = buildUsageView('work', '', period, utc('2027-01-01T00:00:00'), (r) => (r === 'us-west-2' ? west : undefined), {}, new Map());
+
+        expect(view.rows[0]?.cost).toBeCloseTo(4.4, 10);
+        expect(view.pricedAll).toBe(true);
+        expect(view.table).toBeUndefined();
+        expect(view.tables?.map((t) => t.region)).toEqual(['us-west-2']);
+        expect(view.missingTableRegions).toEqual([]);
     });
 });
 

@@ -1,3 +1,4 @@
+// Loaded directly by Node strip-only TypeScript via scripts/*.mts; keep transitive .ts imports strip-only compatible.
 import {
     BedrockClient,
     ListFoundationModelsCommand,

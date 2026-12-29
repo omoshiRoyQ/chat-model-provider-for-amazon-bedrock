@@ -2,6 +2,15 @@
 
 [EN](CHANGELOG.md) | [JA](CHANGELOG.ja.md)
 
+## 2.3.0（2026-12-29）
+
+- 內建清單加入 Claude Opus 5.6 與 Claude Fable 5.2（套用公開的 1M context window、128K 最大輸出、prompt caching 與常駐 adaptive thinking 支援），並啟用已於 `bedrock-runtime` 支援 Native Converse 的 OpenAI GPT-5.4 與 GPT-5.5。同時補齊最新實測模型的工具與圖片能力紀錄（含 Fable 5／5.1／5.2、Opus 5.6、GPT-5.4／5.5、Qwen3 Coder Next 與 Mistral Small），並將不支援 Converse 的 TwelveLabs Pegasus 1.5 排除。
+- 使用量統計現在除了 AWS profile、模型與路由之外，亦會依 AWS region 分組，使用量面板每列都會顯示所屬 region 並以該 region 的價格表估算費用（舊版未記錄 region 的資料仍可讀取並退回目前 region 價格表）。按下 **更新價格** 會同時下載目前 region 以及本期使用量中曾出現過的其他 region 價格表。
+- 修正 AWS 公開價格檔解析，讓 `cached_input_tokens`（如 OpenAI GPT-5.5）正確對應至快取讀取單價而不再覆寫一般輸入單價，並更新價格表查詢規則，使所有 OpenAI GPT 模型都能正確比對公開價格檔中的 `OpenAI ...` 項目。
+- **Thinking Effort** 選單現在會針對 AWS 模型卡有明寫的模型顯示預設 effort（例如 Claude Opus 5.6 顯示 `Default (Medium)`、Claude Fable 5.2 顯示 `Default (High)`）。當請求要求強制呼叫工具時，常駐思考模型會省略強制 `toolChoice`、可關閉思考的 adaptive 模型則改為暫停思考，避免觸發 400 錯誤。
+- Bedrock 回傳 `data retention mode` 錯誤時，現在會顯示對應語系的引導提示，說明需設定帳號層級的 `aws_review`（或使用獲核准 ZDR 的帳號）並保留診斷資訊。手動按 **更新價格** 或變更 proxy 時不會再誤用進行中的背景非強制模型卡下載，已取消的對話請求也會在送出前立即中止。
+- 內含的 AWS SDK 套件已更新至 3.1197.0，並更新 AWS 模型卡解析以相容小寫 `Output modalities` 表頭與 `on the bedrock-runtime endpoint` 標題。
+
 ## 2.2.0（2026-12-24）
 
 - 內建清單加入 Claude Sonnet 5.6，套用公開的 1M context window、128K 最大輸出、prompt caching 與 adaptive thinking 支援。它的 thinking 無法關閉，選擇 **Off** 時會改用 low effort。

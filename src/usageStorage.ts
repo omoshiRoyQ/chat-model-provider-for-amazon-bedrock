@@ -2,8 +2,6 @@ import type * as vscode from 'vscode';
 import { LockedJsonFile, resolveDefaultProfileStorageDir, type StorageLog, type StorageUri } from './sharedStorage';
 import type { UsagePeriod } from './usage';
 
-export { resolveDefaultProfileStorageDir };
-
 const SHARED_USAGE_FILE = 'shared-usage.json';
 const MIGRATED_KEY_PREFIX = 'usageMigratedToShared:';
 /** Maximum safe signed 32-bit timeout accepted by Node.js `setTimeout` (~24.85 days). */

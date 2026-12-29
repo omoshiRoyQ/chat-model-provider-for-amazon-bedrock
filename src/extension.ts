@@ -4,6 +4,7 @@ import { pickModelVisibility } from './modelFilter';
 import { pickModelPresets } from './modelPresets';
 import type { ResolvedModel } from './models';
 import { PriceStore } from './priceStore';
+import { priceUrl } from './pricing';
 import { AmazonBedrockProvider } from './provider';
 import { CONFIG_SECTION, readSettings } from './settings';
 import { SsoSignIn } from './signIn';
@@ -11,7 +12,7 @@ import { createSharedModelCardBacking, createSharedPriceBacking } from './shared
 import { effortLabel, SignInStatusBar, ThinkingStatusBar, TokenStatusBar } from './statusBar';
 import { THINKING_EFFORTS } from './thinking';
 import { ThinkingStore } from './thinkingStore';
-import { isLongContext, nextResetAt, totalInputTokens, UsageStore } from './usage';
+import { isLongContext, nextResetAt, totalInputTokens, usageRegions, UsageStore } from './usage';
 import { UsagePanel } from './usagePanel';
 import { createSharedUsageBacking, ResetTimer } from './usageStorage';
 import { buildUsageView } from './usageView';
@@ -63,7 +64,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     const provider = new AmazonBedrockProvider(log, signInBar, new SsoSignIn(log), {
         thinkingEffort: (modelId) => thinkingStore.get(modelId),
-        onUsage: (profile, resolved, id, name, usage) => {
+        onUsage: (profile, resolved, id, name, usage, region) => {
             const s = readSettings();
             const baseId = resolved?.baseId ?? id.replace(/^[a-z]+\.(?=[a-z]+\.)/, '');
             const longContext = isLongContext(usage, resolved?.longContextThreshold);
@@ -72,7 +73,7 @@ export function activate(context: vscode.ExtensionContext): void {
                 log.info(`model=${id} long-context request: total input ${total} > threshold ${resolved?.longContextThreshold}`);
             }
             void usageStore
-                .record(profile, id, { name, baseId, route: routeOf(id, resolved) }, usage, s.usageResetDay, s.usageResetHour, new Date(), longContext)
+                .record(profile, id, { name, baseId, route: routeOf(id, resolved), region: region || undefined }, usage, s.usageResetDay, s.usageResetHour, new Date(), longContext)
                 .then(() => refresh())
                 .catch(() => log.error('Could not record shared usage.'));
         },
@@ -82,7 +83,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const s = readSettings();
         const region = provider.region;
         const period = usageStore.get(s.profile, s.usageResetDay, s.usageResetHour, now);
-        return buildUsageView(s.profile, region, period, nextResetAt(now, s.usageResetDay, s.usageResetHour), region ? priceStore.get(region) : undefined, s.customPricing, modelCards.limits());
+        return buildUsageView(s.profile, region, period, nextResetAt(now, s.usageResetDay, s.usageResetHour), (r) => priceStore.get(r), s.customPricing, modelCards.limits());
     };
 
     const panel = new UsagePanel({
@@ -106,16 +107,22 @@ export function activate(context: vscode.ExtensionContext): void {
             }
         },
         updatePrices: async () => {
-            const region = provider.region;
-            if (!region) {
+            const s = readSettings();
+            const activeRegion = provider.region;
+            const period = usageStore.get(s.profile, s.usageResetDay, s.usageResetHour);
+            const targetRegions = [...new Set([activeRegion, ...usageRegions(period)].filter((r) => Boolean(r && priceUrl(r))))];
+            if (targetRegions.length === 0) {
                 void vscode.window.showWarningMessage(vscode.l10n.t('The region is not known yet. Open the Chat model picker once so the model list is loaded, then try again.'));
                 return;
             }
-            const { proxyUrl } = readSettings();
+            const regionLabel = targetRegions.join(', ');
             // Model-card prices cover models missing from the price file (most GPT models as of 2026-10-04).
-            const [tableResult, cardResult] = await vscode.window.withProgress(
-                { location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Downloading Amazon Bedrock prices for {0}', region) },
-                () => Promise.allSettled([priceStore.download(region, proxyUrl), modelCards.refresh([], Date.now(), true, proxyUrl)]),
+            const [cardResult, ...tableResults] = await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Notification, title: vscode.l10n.t('Downloading Amazon Bedrock prices for {0}', regionLabel) },
+                () => Promise.allSettled([
+                    modelCards.refresh([], Date.now(), true, s.proxyUrl),
+                    ...targetRegions.map((r) => priceStore.download(r, s.proxyUrl)),
+                ]),
             );
             if (cardResult.status === 'fulfilled') {
                 provider.refreshModelList();
@@ -124,16 +131,37 @@ export function activate(context: vscode.ExtensionContext): void {
             } else {
                 log.warn(`Could not update model-card prices: ${(cardResult.reason as Error).message}`);
             }
-            if (tableResult.status === 'fulfilled') {
-                const table = tableResult.value;
-                log.info(`Updated price table: region=${region}, models=${Object.keys(table.models).length}, publicationDate=${table.publicationDate}`);
+            const succeeded: { region: string; count: number; publicationDate: string }[] = [];
+            const failedRegions: string[] = [];
+            tableResults.forEach((result, index) => {
+                const r = targetRegions[index];
+                if (result.status === 'fulfilled') {
+                    const table = result.value;
+                    const count = Object.keys(table.models).length;
+                    succeeded.push({ region: r, count, publicationDate: table.publicationDate });
+                    log.info(`Updated price table: region=${r}, models=${count}, publicationDate=${table.publicationDate}`);
+                } else {
+                    const message = (result.reason as Error).message;
+                    failedRegions.push(`${r}: ${message}`);
+                    log.error(`Failed to update price table for region=${r}: ${message}`);
+                }
+            });
+            if (targetRegions.length === 1) {
+                if (succeeded.length === 1) {
+                    void vscode.window.showInformationMessage(
+                        vscode.l10n.t('Prices updated: {0} models (published {1}).', succeeded[0].count, succeeded[0].publicationDate),
+                    );
+                } else {
+                    void vscode.window.showErrorMessage(vscode.l10n.t('Could not update prices: {0}', failedRegions[0].slice(targetRegions[0].length + 2)));
+                }
+            } else if (failedRegions.length === 0) {
                 void vscode.window.showInformationMessage(
-                    vscode.l10n.t('Prices updated: {0} models (published {1}).', Object.keys(table.models).length, table.publicationDate),
+                    vscode.l10n.t('Prices updated for {0} regions: {1}.', succeeded.length, succeeded.map((item) => item.region).join(', ')),
                 );
             } else {
-                const message = (tableResult.reason as Error).message;
-                log.error(`Failed to update price table: ${message}`);
-                void vscode.window.showErrorMessage(vscode.l10n.t('Could not update prices: {0}', message));
+                void vscode.window.showErrorMessage(
+                    vscode.l10n.t('Updated {0} of {1} regions. Failed: {2}', succeeded.length, targetRegions.length, failedRegions.join('; ')),
+                );
             }
             refresh();
         },
@@ -145,10 +173,13 @@ export function activate(context: vscode.ExtensionContext): void {
     function refresh(now = new Date()): ReturnType<typeof currentView> {
         const s = readSettings();
         const region = provider.region;
-        if (region && !migratedPriceRegions.has(region)) {
-            // Once per region and session: move a table saved by an older version into shared storage.
-            migratedPriceRegions.add(region);
-            void priceStore.migrateLegacy(region).then(() => refresh()).catch(warnMigration('prices'));
+        const period = usageStore.get(s.profile, s.usageResetDay, s.usageResetHour, now);
+        for (const candidate of [region, ...usageRegions(period)]) {
+            if (candidate && !migratedPriceRegions.has(candidate)) {
+                // Once per region and session: move a table saved by an older version into shared storage.
+                migratedPriceRegions.add(candidate);
+                void priceStore.migrateLegacy(candidate).then(() => refresh()).catch(warnMigration('prices'));
+            }
         }
         const view = currentView(now);
         tokenBar.update(view.totalInput, view.totalOutput, view.rows.some((r) => r.cost !== undefined) ? view.totalCost : undefined);
@@ -173,11 +204,17 @@ export function activate(context: vscode.ExtensionContext): void {
         const choices = provider.models.filter((m) => m.thinking !== 'none');
         const resetAllLabel = vscode.l10n.t('Reset all models to Default');
         const items: (vscode.QuickPickItem & { model?: ResolvedModel; resetAll?: boolean })[] = [
-            ...choices.map((model) => ({
-                label: model.name,
-                description: `${model.route} · ${effortLabel(thinkingStore.get(model.invokeId))}`,
-                model,
-            })),
+            ...choices.map((model) => {
+                const current = thinkingStore.get(model.invokeId);
+                const effortText = current === 'default' && model.defaultEffort
+                    ? `${effortLabel(current)} (${effortLabel(model.defaultEffort)})`
+                    : effortLabel(current);
+                return {
+                    label: model.name,
+                    description: `${model.route} · ${effortText}`,
+                    model,
+                };
+            }),
             { label: '', kind: vscode.QuickPickItemKind.Separator },
             { label: resetAllLabel, resetAll: true },
         ];
@@ -203,11 +240,20 @@ export function activate(context: vscode.ExtensionContext): void {
             return;
         }
         const current = thinkingStore.get(target.invokeId);
-        const effortItems = THINKING_EFFORTS.map((effort) => ({
-            label: effortLabel(effort),
-            description: effort === current ? vscode.l10n.t('current') : undefined,
-            effort,
-        }));
+        const effortItems = THINKING_EFFORTS.map((effort) => {
+            const parts: string[] = [];
+            if (effort === 'default' && target.defaultEffort) {
+                parts.push(vscode.l10n.t('model default: {0}', effortLabel(target.defaultEffort)));
+            }
+            if (effort === current) {
+                parts.push(vscode.l10n.t('current'));
+            }
+            return {
+                label: effortLabel(effort),
+                description: parts.length > 0 ? parts.join(' · ') : undefined,
+                effort,
+            };
+        });
         const picked = await vscode.window.showQuickPick(effortItems, { title: vscode.l10n.t('Thinking effort for {0}', target.name) });
         if (!picked) {
             return;

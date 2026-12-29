@@ -32,7 +32,7 @@ vi.mock('../src/settings', () => ({
     readSettings: mocks.readSettings,
 }));
 
-const settings = (profile: string): BedrockSettings => ({
+const settings = (profile: string, overrides: Partial<BedrockSettings> = {}): BedrockSettings => ({
     profile,
     region: 'us-west-2',
     modelVisibility: parseModelVisibility({ mode: 'selected', providers: ['anthropic', 'openai'] }),
@@ -41,6 +41,7 @@ const settings = (profile: string): BedrockSettings => ({
     usageResetHour: 0,
     customPricing: {},
     proxyUrl: '',
+    ...overrides,
 });
 
 /** Expected behavior comes from the user's profile-attribution rule: usage is attributed to the profile active when the request starts. */
@@ -75,11 +76,44 @@ describe('AmazonBedrockProvider usage attribution', () => {
             { isCancellationRequested: false } as vscode.CancellationToken,
         );
 
-        mocks.readSettings.mockReturnValue(settings('profile-b'));
+        mocks.readSettings.mockReturnValue(settings('profile-b', { region: 'us-east-1' }));
         finishRequest(usage);
         await request;
 
-        expect(onUsage).toHaveBeenCalledWith(profileAtStart, undefined, model.id, model.name, usage);
+        expect(onUsage).toHaveBeenCalledWith(profileAtStart, undefined, model.id, model.name, usage, 'us-west-2');
+        provider.dispose();
+    });
+
+    it('uses the region reported by NativeConverseClient.onRegion when settings and model list region are empty', async () => {
+        const usage = { inputTokens: 3, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+        mocks.readSettings.mockReturnValue(settings('profile-a', { region: '' }));
+        mocks.stream.mockImplementationOnce(async (params: { onRegion?: (region: string) => void }) => {
+            params.onRegion?.('ap-northeast-1');
+            return usage;
+        });
+
+        const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as vscode.LogOutputChannel;
+        const signInBar = { show: vi.fn(), hide: vi.fn() } as unknown as SignInStatusBar;
+        const onUsage = vi.fn();
+        const provider = new AmazonBedrockProvider(log, signInBar, {} as SsoSignIn, {
+            thinkingEffort: () => 'default',
+            onUsage,
+        }, {} as ModelCardStore);
+        const model = {
+            id: 'us.anthropic.test-model',
+            name: 'Test Model',
+            maxOutputTokens: 4_096,
+            capabilities: { imageInput: false },
+        } as vscode.LanguageModelChatInformation;
+        await provider.provideLanguageModelChatResponse(
+            model,
+            [],
+            { tools: undefined, toolMode: vscode.LanguageModelChatToolMode.Auto },
+            { report: vi.fn() },
+            { isCancellationRequested: false } as vscode.CancellationToken,
+        );
+
+        expect(onUsage).toHaveBeenCalledWith('profile-a', undefined, model.id, model.name, usage, 'ap-northeast-1');
         provider.dispose();
     });
 });
@@ -132,7 +166,7 @@ describe('AmazonBedrockProvider usage DataPart', () => {
             });
             expect(decoded.copilotUsage).toBeUndefined();
             expect(decoded.totalNanoAiu).toBeUndefined();
-            expect(onUsage).toHaveBeenCalledWith('dev', undefined, model.id, model.name, usage);
+            expect(onUsage).toHaveBeenCalledWith('dev', undefined, model.id, model.name, usage, 'us-west-2');
         } finally {
             provider.dispose();
         }
@@ -798,7 +832,7 @@ describe('AmazonBedrockProvider model presets', () => {
         for (const call of onUsage.mock.calls) {
             expect(call[0]).toBe('<profile>');
             expect(call[1]).toMatchObject({ invokeId: `us.${luna}`, baseId: luna, name: 'Luna', route: 'Geo' });
-            expect(call.slice(2)).toEqual([`us.${luna}`, 'Luna', usage]);
+            expect(call.slice(2)).toEqual([`us.${luna}`, 'Luna', usage, '<region>']);
         }
     });
     it('keeps the stored route: a Geo preset hides under Global scope while a Global preset shows, with the matching invoke ID', async () => {
@@ -860,7 +894,7 @@ describe('AmazonBedrockProvider model presets', () => {
         finish(usage);
         await request;
         expect(mocks.stream.mock.calls[0][0].additionalFields).toEqual({ reasoning: { effort: 'medium' } });
-        expect(onUsage).toHaveBeenCalledWith('<profile>', expect.objectContaining({ baseId: luna }), `us.${luna}`, 'Luna', usage);
+        expect(onUsage).toHaveBeenCalledWith('<profile>', expect.objectContaining({ baseId: luna }), `us.${luna}`, 'Luna', usage, '<region>');
     });
     it('notifies Chat when presets change and shares one source query across them', async () => {
         await list();
@@ -872,5 +906,64 @@ describe('AmazonBedrockProvider model presets', () => {
         expect(notify).toHaveBeenCalledTimes(2);
         expect((await list()).filter((m) => m.id.startsWith('bedrock-preset:'))).toHaveLength(2);
         expect(mocks.fetchModelSources).toHaveBeenCalledOnce();
+    });
+});
+
+/** Expected behavior for adaptive/adaptiveAlways models with ToolMode.Required. */
+describe('AmazonBedrockProvider adaptive toolChoice compatibility', () => {
+    const tool: vscode.LanguageModelChatTool = { name: 'read_file', description: 'read', inputSchema: undefined };
+    const sendWithStyle = async (thinking: 'adaptive' | 'adaptiveAlways', effort: 'default' | 'xhigh') => {
+        mocks.readSettings.mockReturnValue(settings('dev'));
+        mocks.stream.mockReset().mockResolvedValue(undefined);
+        const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as vscode.LogOutputChannel & { info: ReturnType<typeof vi.fn> };
+        const provider = new AmazonBedrockProvider(
+            log,
+            { show: vi.fn(), hide: vi.fn() } as unknown as SignInStatusBar,
+            {} as SsoSignIn,
+            { thinkingEffort: () => effort, onUsage: vi.fn() },
+            {} as ModelCardStore,
+        );
+        const modelId = `us.anthropic.test-${thinking}`;
+        const resolved: ResolvedModel = {
+            invokeId: modelId,
+            baseId: `anthropic.test-${thinking}`,
+            name: 'Test Adaptive',
+            route: 'Geo',
+            contextWindow: 1_000_000,
+            maxOutputTokens: 128_000,
+            maxOutputSourced: true,
+            thinking,
+            imageInput: true,
+            promptCache: false,
+        };
+        (provider as unknown as { modelsById: Map<string, ResolvedModel> }).modelsById = new Map([[modelId, resolved]]);
+        const model = { id: modelId, name: resolved.name, maxOutputTokens: 128_000, capabilities: { imageInput: true } } as vscode.LanguageModelChatInformation;
+        try {
+            await provider.provideLanguageModelChatResponse(
+                model,
+                [{ role: vscode.LanguageModelChatMessageRole.User, content: [new vscode.LanguageModelTextPart('hi')], name: undefined }],
+                { tools: [tool], toolMode: vscode.LanguageModelChatToolMode.Required },
+                { report: vi.fn() },
+                { isCancellationRequested: false } as vscode.CancellationToken,
+            );
+            return { request: mocks.stream.mock.calls[0][0], log };
+        } finally {
+            provider.dispose();
+        }
+    };
+
+    it('omits toolChoice and keeps thinking config for adaptiveAlways models with ToolMode.Required', async () => {
+        const { request, log } = await sendWithStyle('adaptiveAlways', 'xhigh');
+        expect(request.toolConfig.tools).toHaveLength(1);
+        expect(request.toolConfig.toolChoice).toBeUndefined();
+        expect(request.additionalFields).toEqual({ thinking: { type: 'adaptive' }, output_config: { effort: 'xhigh' } });
+        expect(log.info).toHaveBeenCalledWith(expect.stringContaining('omitted forced toolChoice=any'));
+    });
+
+    it('disables thinking without output_config for adaptive models with ToolMode.Required', async () => {
+        const { request, log } = await sendWithStyle('adaptive', 'xhigh');
+        expect(request.toolConfig.toolChoice).toEqual({ any: {} });
+        expect(request.additionalFields).toEqual({ thinking: { type: 'disabled' } });
+        expect(log.info).toHaveBeenCalledWith(expect.stringContaining('thinking is disabled for this request'));
     });
 });

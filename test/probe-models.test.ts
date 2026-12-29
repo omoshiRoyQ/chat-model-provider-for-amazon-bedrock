@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,15 +11,27 @@ const mocks = vi.hoisted(() => ({
     fetchModelSources: vi.fn(),
     runtimeSend: vi.fn(),
     runtimeDestroy: vi.fn(),
+    handlerDestroy: vi.fn(),
+    createAwsRequestHandler: vi.fn(),
+    createNamedProfileCredentials: vi.fn(),
     credentials: vi.fn(),
-    fromIni: vi.fn(),
     resolveModels: vi.fn(),
 }));
 
 vi.mock('node:fs', () => ({ mkdirSync: mocks.mkdir, writeFileSync: mocks.write }));
 // Unit-test placeholders are not AWS configuration; every SDK and credential call is replaced below.
-vi.mock('node:util', () => ({ parseArgs: () => ({ values: { profile: '<profile>', region: '<region>', scope: 'geo' } }) }));
-vi.mock('@aws-sdk/credential-providers', () => ({ fromIni: mocks.fromIni }));
+vi.mock('node:util', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('node:util')>()),
+    parseArgs: () => ({ values: { profile: '<profile>', region: '<region>', scope: 'geo' } }),
+}));
+vi.mock('../src/proxy.ts', async (importOriginal) => {
+    const original = await importOriginal<typeof import('../src/proxy')>();
+    return {
+        ...original,
+        createAwsRequestHandler: mocks.createAwsRequestHandler.mockReturnValue({ destroy: mocks.handlerDestroy }),
+        createNamedProfileCredentials: mocks.createNamedProfileCredentials.mockReturnValue(mocks.credentials),
+    };
+});
 vi.mock('@aws-sdk/client-bedrock-runtime', () => ({
     BedrockRuntimeClient: class {
         send = mocks.runtimeSend;
@@ -38,7 +51,8 @@ beforeEach(() => {
     mocks.fetchModelSources.mockReset();
     mocks.runtimeSend.mockReset();
     mocks.fetchModelSources.mockResolvedValue({ region: '<region>', profiles: [], foundations: [], foundationsDenied: false });
-    mocks.fromIni.mockReturnValue(mocks.credentials);
+    mocks.createAwsRequestHandler.mockReturnValue({ destroy: mocks.handlerDestroy });
+    mocks.createNamedProfileCredentials.mockReturnValue(mocks.credentials);
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -58,11 +72,10 @@ describe('probe-models 結果存檔', () => {
         mocks.runtimeSend.mockResolvedValue({});
         await import('../scripts/probe-models.mts');
         const args = mocks.resolveModels.mock.calls[0];
-        expect(args[3]).toBe(false);
-        expect(args[4]).toEqual(new Map());
-        expect(args[5]).toEqual({});
-        expect(args[6]('future.model')).toBe(true);
-        expect(args[6]('openai.gpt-5.6-luna')).toBe(true);
+        expect(args[3]).toEqual(new Map());
+        expect(args[4]).toEqual({});
+        expect(args[5]('future.model')).toBe(true);
+        expect(args[5]('openai.gpt-5.6-luna')).toBe(true);
         // Luna's existing image result is skipped; the uncataloged provider is still probed by substitutes only.
         expect(mocks.runtimeSend).toHaveBeenCalledTimes(3);
         expect(mocks.runtimeSend.mock.calls.every(([command]) => command.input.modelId === 'us.nvidia.uncataloged-tool-model')).toBe(true);
@@ -81,6 +94,7 @@ describe('probe-models 結果存檔', () => {
         );
         expect(mocks.runtimeSend).not.toHaveBeenCalled();
         expect(mocks.runtimeDestroy).toHaveBeenCalledOnce();
+        expect(mocks.handlerDestroy).toHaveBeenCalledOnce();
     });
 
     it('共用來源查詢失敗時也保存錯誤與登入提示，不發出 runtime 請求', async () => {
@@ -98,5 +112,18 @@ describe('probe-models 結果存檔', () => {
         );
         expect(exit).toHaveBeenCalledWith(1);
         expect(mocks.runtimeSend).not.toHaveBeenCalled();
+    });
+
+    it('loads the script TypeScript import chain under Node strip-only mode without network calls', () => {
+        execFileSync(
+            process.execPath,
+            [
+                '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
+                '--input-type=module',
+                '-e',
+                "await Promise.all([import('./src/modelListCore.mjs'), import('./src/models.ts'), import('./src/modelCards.ts'), import('./src/proxy.ts')]);",
+            ],
+            { cwd: resolve(__dirname, '..'), stdio: 'pipe' },
+        );
     });
 });

@@ -32,6 +32,48 @@ describe('NativeConverseClient usage', () => {
         const usage = await usageOf({ inputTokens: 32834, outputTokens: 23, totalTokens: 32857 });
         expect(usage).toEqual({ inputTokens: 32834, outputTokens: 23, cacheReadTokens: 0, cacheWriteTokens: 0 });
     });
+
+    it('reports the resolved AWS region via onRegion when region parameter is omitted', async () => {
+        const send = vi.fn().mockResolvedValue({
+            stream: (async function* () {
+                yield { metadata: { usage: { inputTokens: 1, outputTokens: 1 } } };
+            })(),
+        });
+        const onRegion = vi.fn();
+        const log = { info: vi.fn(), warn: vi.fn() } as unknown as vscode.LogOutputChannel;
+        const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as unknown as vscode.CancellationToken;
+        const client = new NativeConverseClient(log);
+        const getClientSpy = vi.spyOn(client as unknown as { getClient: () => unknown }, 'getClient').mockReturnValue({
+            config: { region: async () => 'us-east-1' },
+            send,
+            destroy: vi.fn(),
+        });
+        try {
+            await client.stream({ profile: 'p', region: '', modelId: 'm', messages: [], toolConfig: undefined, onRegion }, () => undefined, token);
+            expect(onRegion).toHaveBeenCalledWith('us-east-1');
+            expect(send).toHaveBeenCalledOnce();
+        } finally {
+            getClientSpy.mockRestore();
+            client.dispose();
+        }
+    });
+
+    it('呼叫前 token 已取消時直接返回，不送出請求也不註冊取消監聽', async () => {
+        const send = vi.spyOn(BedrockRuntimeClient.prototype, 'send');
+        const onCancellationRequested = vi.fn(() => ({ dispose: () => undefined }));
+        const log = { info: vi.fn(), warn: vi.fn() } as unknown as vscode.LogOutputChannel;
+        const token = { isCancellationRequested: true, onCancellationRequested } as unknown as vscode.CancellationToken;
+        const client = new NativeConverseClient(log);
+        try {
+            const result = await client.stream({ profile: 'p', region: 'us-west-2', modelId: 'm', messages: [], toolConfig: undefined }, () => undefined, token);
+            expect(result).toBeUndefined();
+            expect(send).not.toHaveBeenCalled();
+            expect(onCancellationRequested).not.toHaveBeenCalled();
+        } finally {
+            client.dispose();
+            send.mockRestore();
+        }
+    });
 });
 
 /** stopReason=max_tokens with outputTokens=4096 was observed from Claude Haiku 5.5 on 2026-10-09 (user log). */

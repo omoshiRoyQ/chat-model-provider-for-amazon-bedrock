@@ -59,6 +59,29 @@ describe('buildThinkingRequest', () => {
             expect(r.fields).toEqual({ thinking: { type: 'adaptive' }, output_config: { effort: 'low' } });
             expect(r.note).toBeDefined();
         });
+
+        it('adaptive 遇 toolChoice any 且 effort 非 off 時改送 thinking.disabled，不帶 output_config', () => {
+            const def = buildThinkingRequest('adaptive', 'default', 128_000, true);
+            expect(def.fields).toEqual({ thinking: { type: 'disabled' } });
+            expect(def.note).toBeDefined();
+
+            const xhigh = buildThinkingRequest('adaptive', 'xhigh', 128_000, true);
+            expect(xhigh.fields).toEqual({ thinking: { type: 'disabled' } });
+            expect(xhigh.note).toBeDefined();
+
+            const off = buildThinkingRequest('adaptive', 'off', 128_000, true);
+            expect(off).toEqual({ fields: { thinking: { type: 'disabled' } } });
+        });
+
+        it('adaptiveAlways 遇 toolChoice any 時保留原本 thinking 設定（由呼叫端省略 toolChoice）', () => {
+            expect(buildThinkingRequest('adaptiveAlways', 'default', 128_000, true)).toEqual({});
+            expect(buildThinkingRequest('adaptiveAlways', 'high', 128_000, true)).toEqual({
+                fields: { thinking: { type: 'adaptive' }, output_config: { effort: 'high' } },
+            });
+            const off = buildThinkingRequest('adaptiveAlways', 'off', 128_000, true);
+            expect(off.fields).toEqual({ thinking: { type: 'adaptive' }, output_config: { effort: 'low' } });
+            expect(off.note).toBeDefined();
+        });
     });
 
     describe('openai（reasoning.effort）', () => {

@@ -19,8 +19,8 @@ import { ThinkingTagFilter } from './thinkingTags';
 export interface ProviderHooks {
     /** Gets the thinking effort for a model. */
     thinkingEffort(modelId: string): ThinkingEffort;
-    /** Called after a successful request reports token usage; profile is the one actually used for the request. */
-    onUsage(profile: string, model: ResolvedModel | undefined, modelId: string, name: string, usage: TokenUsage): void;
+    /** Called after a successful request reports token usage; profile and region are the ones actually used for the request. */
+    onUsage(profile: string, model: ResolvedModel | undefined, modelId: string, name: string, usage: TokenUsage, region: string): void;
 }
 
 /** Fallback label for model-list errors that cannot be attributed to a single AWS operation. */
@@ -145,6 +145,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             card?.maxOutputTokens ?? null,
             card?.converse ?? null,
             card?.thinking ?? null,
+            card?.defaultEffort ?? null,
             card?.longContextThreshold ?? null,
             promptCacheIds.has(id),
         ]);
@@ -326,7 +327,6 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
                 sources.profiles,
                 sources.foundations,
                 settings.inferenceScope,
-                false,
                 cardLimits,
                 undefined,
                 (baseId) => modelVisibility(baseId, settings.modelVisibility.value).visible,
@@ -440,11 +440,16 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
         const systemAsUser = this.noSystemModels.has(callId);
         const system = systemAsUser ? undefined : toConverseSystem(messages);
         const converseMessages = toConverseMessages(messages, this.log, imageInput, systemAsUser);
-        const toolConfig = buildToolConfig(options.tools, options.toolMode, converseMessages);
+        const thinkingStyle = resolved?.thinking ?? 'none';
+        const omitForcedToolChoice = thinkingStyle === 'adaptiveAlways' && options.toolMode === vscode.LanguageModelChatToolMode.Required && Boolean(options.tools?.length);
+        const toolConfig = buildToolConfig(options.tools, options.toolMode, converseMessages, !omitForcedToolChoice);
+        if (omitForcedToolChoice) {
+            this.log.info(`model=${callId} toolChoice: omitted forced toolChoice=any because adaptive thinking cannot be disabled on this model`);
+        }
         // A preset's effort is fixed and never read from the per-model store.
         const effort = preset ? preset.preset.effort : this.hooks.thinkingEffort(model.id);
         const thinking = buildThinkingRequest(
-            resolved?.thinking ?? 'none',
+            thinkingStyle,
             effort,
             resolved?.maxOutputTokens ?? model.maxOutputTokens,
             toolConfig?.toolChoice?.any !== undefined,
@@ -463,6 +468,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             `Sending request: model=${callId}${preset ? `, preset=${preset.preset.id}` : ''}, path=Native, messages=${converseMessages.length}, roles=${roles}, system=${system ? 'field' : systemAsUser ? 'as-user' : 'none'}, images=${images}, tools=${options.tools?.length ?? 0}, toolConfig=${toolConfig ? toolConfig.tools?.length : 'none'}, thinkingEffort=${effort}, fields=${thinking.fields ? JSON.stringify(thinking.fields) : 'none'}, promptCache=${promptCache}`,
         );
         const withCache = <T extends Parameters<typeof addCachePoints>[0]>(r: T): T => (promptCache ? addCachePoints(r) : r);
+        let actualRegion = settings.region || this.resolvedRegion;
         const baseRequest = {
             profile: settings.profile,
             region: settings.region,
@@ -474,6 +480,11 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             additionalFields: thinking.fields,
             // Without inferenceConfig, Bedrock applies the model's default cap (4,096 observed for Claude Haiku 5.5).
             maxTokens: thinking.maxTokens ?? (resolved?.maxOutputSourced ? resolved.maxOutputTokens : undefined),
+            onRegion: (region: string) => {
+                if (region) {
+                    actualRegion = region;
+                }
+            },
         };
         const request = withCache(baseRequest);
         const tagFilter = callId.includes('amazon.nova-') ? new ThinkingTagFilter() : undefined;
@@ -524,7 +535,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
                     total_tokens: totalInput + usage.outputTokens,
                     prompt_tokens_details: { cached_tokens: usage.cacheReadTokens },
                 }, 'usage'));
-                this.hooks.onUsage(settings.profile, resolved, callId, callName, usage);
+                this.hooks.onUsage(settings.profile, resolved, callId, callName, usage, actualRegion);
             }
         } catch (error) {
             if (token.isCancellationRequested) {
@@ -552,7 +563,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
     }
 }
 
-function toChatInformation(model: ResolvedModel, id = model.invokeId, name = model.name, extraDetail?: string): vscode.LanguageModelChatInformation {
+function toChatInformation(model: ResolvedModel, id = model.invokeId, name = model.name): vscode.LanguageModelChatInformation {
     const unknown = model.versionUnknown ? vscode.l10n.t('Version unknown; retained despite the minimum version setting') : undefined;
     return {
         id,
@@ -562,7 +573,7 @@ function toChatInformation(model: ResolvedModel, id = model.invokeId, name = mod
         // VS Code's maxInputTokens is the input limit; subtract the output allowance from the context window.
         maxInputTokens: model.contextWindow - model.maxOutputTokens,
         maxOutputTokens: model.maxOutputTokens,
-        detail: `Native · ${model.route}${extraDetail ? ` · ${extraDetail}` : ''}${unknown ? ` · ${unknown}` : ''}`,
+        detail: `Native · ${model.route}${unknown ? ` · ${unknown}` : ''}`,
         tooltip: `${model.invokeId}${unknown ? `\n${unknown}` : ''}`,
         // Current VS Code Agent, Ask, and Plan modes list only models with toolCalling=true
         // (see isModelSupportedForMode in microsoft/vscode chatInputModelUtils.ts), so report true for all models.

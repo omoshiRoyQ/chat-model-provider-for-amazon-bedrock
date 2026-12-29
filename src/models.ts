@@ -3,10 +3,12 @@
  *
  * Token limits must have a source (AWS documentation or API response) cited here; never infer them from a model name.
  * ListInferenceProfiles and ListFoundationModels do not return token limits, so all values come from AWS model cards:
- * https://docs.aws.amazon.com/bedrock/latest/userguide/<card>.html (accessed 2026-12-22).
+ * https://docs.aws.amazon.com/bedrock/latest/userguide/<card>.html (accessed 2026-12-28).
  * The catalog is keyed by foundation model ID without an inference-profile prefix.
  * Models missing from the catalog use limits from model cards fetched at runtime (modelCardStore.ts), then conservative values.
  */
+
+import type { DefaultThinkingEffort } from './thinking';
 
 /**
  * Thinking parameter formats supported by models (verified with Converse on 2026-09-26; see thinking.ts).
@@ -27,6 +29,8 @@ interface CatalogEntry {
     /** Maximum output tokens; undefined if the model card does not specify it. */
     readonly maxOutputTokens?: number;
     readonly thinking: ThinkingStyle;
+    /** Documented default effort level from the AWS model card (undefined when the card does not specify one). */
+    readonly defaultEffort?: DefaultThinkingEffort;
     /** The model card states that bedrock-runtime (Converse) is unsupported; only Mantle is available. */
     readonly nativeUnsupported?: true;
     /** Listed as supporting explicit Converse cachePoint in https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html. */
@@ -46,15 +50,15 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
     // Haiku 5.5: verified 2026-10-09 with ConverseStream (us-west-2, us.anthropic.claude-haiku-5-5): baseline=ok, adaptive=ok, disabled=ok.
     // longContextThreshold: the AWS card has no threshold, but the AWS price file has `_long_ctx` prices; Anthropic's pricing page says
     // "prompts over 100,000 tokens" (all input tokens, including cache reads and writes), the only Claude model with a long-context tier.
-    'anthropic.claude-haiku-5-5': { card: 'model-card-anthropic-claude-haiku-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true, longContextThreshold: 100 * K },
+    'anthropic.claude-haiku-5-5': { card: 'model-card-anthropic-claude-haiku-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', defaultEffort: 'medium', promptCache: true, longContextThreshold: 100 * K },
     'anthropic.claude-sonnet-4-20250514-v1:0': { card: 'model-card-anthropic-claude-sonnet-4', contextWindow: 200 * K, maxOutputTokens: 64 * K, thinking: 'extended' },
     'anthropic.claude-sonnet-4-5-20250929-v1:0': { card: 'model-card-anthropic-claude-sonnet-4-5', contextWindow: 200 * K, maxOutputTokens: 64 * K, thinking: 'extended' },
     'anthropic.claude-sonnet-4-6': { card: 'model-card-anthropic-claude-sonnet-4-6', contextWindow: 1 * M, maxOutputTokens: 64 * K, thinking: 'adaptive', promptCache: true },
     'anthropic.claude-sonnet-5': { card: 'model-card-anthropic-claude-sonnet-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true },
     // Verified by the user on 2026-10-01: thinking cannot be turned off.
-    'anthropic.claude-sonnet-5-5': { card: 'model-card-anthropic-claude-sonnet-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
+    'anthropic.claude-sonnet-5-5': { card: 'model-card-anthropic-claude-sonnet-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', defaultEffort: 'high', promptCache: true },
     // Verified 2026-12-22 with ConverseStream (us-west-2, us.anthropic.claude-sonnet-5-6): baseline=ok, adaptive=ok, disabled=ValidationException.
-    'anthropic.claude-sonnet-5-6': { card: 'model-card-anthropic-claude-sonnet-5-6', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
+    'anthropic.claude-sonnet-5-6': { card: 'model-card-anthropic-claude-sonnet-5-6', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', defaultEffort: 'medium', promptCache: true },
     'anthropic.claude-opus-4-1-20250805-v1:0': { card: 'model-card-anthropic-claude-opus-4-1', contextWindow: 200 * K, maxOutputTokens: 32 * K, thinking: 'extended' },
     'anthropic.claude-opus-4-5-20251101-v1:0': { card: 'model-card-anthropic-claude-opus-4-5', contextWindow: 200 * K, maxOutputTokens: 64 * K, thinking: 'extended', promptCache: true },
     'anthropic.claude-opus-4-6-v1': { card: 'model-card-anthropic-claude-opus-4-6', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true },
@@ -62,15 +66,20 @@ export const CATALOG: Readonly<Record<string, CatalogEntry>> = {
     'anthropic.claude-opus-4-8': { card: 'model-card-anthropic-claude-opus-4-8', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true },
     'anthropic.claude-opus-5': { card: 'model-card-anthropic-claude-opus-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptive', promptCache: true },
     // Model card: adaptive thinking is always on (`disabled` was verified to return ValidationException).
-    'anthropic.claude-opus-5-5': { card: 'model-card-anthropic-claude-opus-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
+    'anthropic.claude-opus-5-5': { card: 'model-card-anthropic-claude-opus-5-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', defaultEffort: 'medium', promptCache: true },
+    // Verified 2026-12-28 with ConverseStream (us-east-1, us.anthropic.claude-opus-5-6): baseline=ok, adaptive=ok, disabled=ValidationException.
+    'anthropic.claude-opus-5-6': { card: 'model-card-anthropic-claude-opus-5-6', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', defaultEffort: 'medium', promptCache: true },
     'anthropic.claude-fable-5': { card: 'model-card-anthropic-claude-fable-5', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
-    'anthropic.claude-fable-5-1': { card: 'model-card-anthropic-claude-fable-5-1', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', promptCache: true },
+    'anthropic.claude-fable-5-1': { card: 'model-card-anthropic-claude-fable-5-1', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', defaultEffort: 'high', promptCache: true },
+    // Verified 2026-12-28 with ConverseStream (us-east-1, us.anthropic.claude-fable-5-2): baseline=ok, adaptive=ok, disabled=ValidationException.
+    'anthropic.claude-fable-5-2': { card: 'model-card-anthropic-claude-fable-5-2', contextWindow: 1 * M, maxOutputTokens: 128 * K, thinking: 'adaptiveAlways', defaultEffort: 'high', promptCache: true },
     // No model card was found for Claude 3 Sonnet, so it is omitted from the catalog and uses conservative values with a log entry.
 
-    // OpenAI: limits come from each model card (rechecked 2026-11-19 with check-model-cards).
+    // OpenAI: limits come from each model card (rechecked 2026-12-28 with check-model-cards).
     // longContextThreshold comes from each card's Pricing section ("more than 272K input tokens", checked 2026-11-19).
-    'openai.gpt-5.4': { card: 'model-card-openai-gpt-54', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', nativeUnsupported: true, longContextThreshold: 272_000 },
-    'openai.gpt-5.5': { card: 'model-card-openai-gpt-55', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', nativeUnsupported: true, longContextThreshold: 272_000 },
+    // Verified 2026-12-28 with ConverseStream (us-east-1, us.openai.gpt-5.4 and us.openai.gpt-5.5): baseline=ok, effort=low=ok, effort=none=ok (model cards now list bedrock-runtime Converse).
+    'openai.gpt-5.4': { card: 'model-card-openai-gpt-54', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', longContextThreshold: 272_000 },
+    'openai.gpt-5.5': { card: 'model-card-openai-gpt-55', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', longContextThreshold: 272_000 },
     'openai.gpt-5.6-luna': { card: 'model-card-openai-gpt-56-luna', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', longContextThreshold: 272_000 },
     'openai.gpt-5.6-sol': { card: 'model-card-openai-gpt-56-sol', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', longContextThreshold: 272_000 },
     'openai.gpt-5.6-terra': { card: 'model-card-openai-gpt-56-terra', contextWindow: 1_050_000, maxOutputTokens: 128_000, thinking: 'openai', longContextThreshold: 272_000 },
@@ -127,6 +136,17 @@ export const PROBED_CAPABILITIES: Readonly<Record<string, ProbedCapabilities>> =
     'meta.llama3-2-1b-instruct-v1:0': { unsupported: 'retired' }, // ResourceNotFoundException: This model version has reached the end of its life.
     'meta.llama3-2-3b-instruct-v1:0': { unsupported: 'retired' }, // ResourceNotFoundException: This model version has reached the end of its life.
     'meta.llama3-2-90b-instruct-v1:0': { unsupported: 'retired' }, // ResourceNotFoundException: This model version has reached the end of its life.
+    // Excluded 2026-12-28: ConverseStream rejected with ValidationException and model-card-twelvelabs-pegasus-v1-5 lists Converse=No.
+    'twelvelabs.pegasus-1-5-v1:0': { unsupported: 'noConverse' }, // ValidationException: This action doesn't support the model that you provided. Try again with a supported text or chat model.
+    // Probed 2026-12-28 with ConverseStream (us-east-1, maxTokens=16)
+    'anthropic.claude-fable-5': { tools: true, image: true },
+    'anthropic.claude-fable-5-1': { tools: true, image: true },
+    'anthropic.claude-fable-5-2': { tools: true, image: true },
+    'anthropic.claude-opus-5-6': { tools: true, image: true },
+    'mistral.mistral-small-2402-v1:0': { tools: false }, // This model doesn't support tool use in streaming mode.
+    'openai.gpt-5.4': { tools: true, image: true },
+    'openai.gpt-5.5': { tools: true, image: true },
+    'qwen.qwen3-coder-next': { tools: true, image: false }, // This model doesn't support the image content block that you provided. Update the content block and try again.
     // Probed 2026-12-22 with ConverseStream (us-west-2, maxTokens=16)
     'amazon.ergo-1.0': { tools: true, image: false }, // This model doesn't support the image content block that you provided. Update the content block and try again.
     'anthropic.claude-sonnet-5-6': { tools: true, image: true },
@@ -259,6 +279,8 @@ export interface ResolvedModel {
     /** True when maxOutputTokens comes from the catalog or a model card rather than the conservative fallback. */
     readonly maxOutputSourced: boolean;
     readonly thinking: ThinkingStyle;
+    /** Documented default effort level from the catalog or model card, when available. */
+    readonly defaultEffort?: DefaultThinkingEffort;
     /**
      * From PROBED_CAPABILITIES, then inputModalities returned by ListFoundationModels; never inferred from a model name.
      * True when neither is available (user decision): Bedrock rejects unsupported images with an explicit error.
@@ -277,6 +299,7 @@ export interface CardLimits {
     readonly maxOutputTokens?: number;
     readonly converse?: boolean;
     readonly thinking?: ThinkingStyle;
+    readonly defaultEffort?: DefaultThinkingEffort;
     readonly longContextThreshold?: number;
 }
 
@@ -301,10 +324,6 @@ function splitProfileId(id: string): { prefix: string; baseId: string } | undefi
     return { prefix: id.slice(0, dot + 1), baseId: id.slice(dot + 1) };
 }
 
-function isClaudeOrGpt(baseId: string): boolean {
-    return baseId.startsWith('anthropic.') || baseId.startsWith('openai.');
-}
-
 /**
  * Builds the model list from inference profiles and foundation models.
  *
@@ -317,7 +336,6 @@ export function resolveModels(
     profiles: readonly ProfileSummary[],
     foundations: readonly FoundationSummary[],
     scope: InferenceScope,
-    onlyClaudeAndGpt: boolean,
     cardLimits: ReadonlyMap<string, CardLimits> = new Map(),
     probed: Readonly<Record<string, ProbedCapabilities>> = PROBED_CAPABILITIES,
     isVisible?: (baseId: string) => boolean,
@@ -369,8 +387,7 @@ export function resolveModels(
 
     const models: ResolvedModel[] = [];
     for (const [baseId, pick] of picked) {
-        // A supplied visibility policy replaces the legacy boolean, never intersects with it.
-        if (isVisible ? !isVisible(baseId) : onlyClaudeAndGpt && !isClaudeOrGpt(baseId)) {
+        if (isVisible && !isVisible(baseId)) {
             continue;
         }
         const foundation = foundationById.get(baseId);
@@ -402,6 +419,7 @@ export function resolveModels(
         const contextWindow = source?.contextWindow ?? CONSERVATIVE_CONTEXT_WINDOW;
         const maxOutputTokens = source?.maxOutputTokens ?? CONSERVATIVE_MAX_OUTPUT;
         const thinking = entry?.thinking ?? card?.thinking ?? 'none';
+        const defaultEffort = entry?.defaultEffort ?? card?.defaultEffort;
         const promptCache = entry ? (entry.promptCache ?? false) : promptCacheIds.has(baseId);
         if (!source) {
             unknownIds.push(baseId);
@@ -427,6 +445,7 @@ export function resolveModels(
             maxOutputTokens,
             maxOutputSourced: source?.maxOutputTokens !== undefined,
             thinking,
+            ...(defaultEffort ? { defaultEffort } : {}),
             imageInput: probe?.image ?? foundation?.imageInput ?? true,
             promptCache,
             longContextThreshold: source?.longContextThreshold,

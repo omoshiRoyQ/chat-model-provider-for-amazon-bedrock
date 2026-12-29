@@ -2,6 +2,15 @@
 
 [TW](CHANGELOG.zh-tw.md) | [JA](CHANGELOG.ja.md)
 
+## 2.3.0 (2026-12-29)
+
+- Added Claude Opus 5.6 and Claude Fable 5.2 to the built-in list with their published 1M context window, 128K maximum output, prompt caching, and always-on adaptive thinking support, and enabled Native Converse support for OpenAI GPT-5.4 and GPT-5.5 now that AWS supports them on `bedrock-runtime`. Recorded live tool and image capability results for newly probed models (including Fable 5/5.1/5.2, Opus 5.6, GPT-5.4/5.5, Qwen3 Coder Next, and Mistral Small) and excluded TwelveLabs Pegasus 1.5 as non-Converse.
+- Usage totals are now grouped by AWS region in addition to profile, model, and route, and each row in the usage panel displays its region and is priced from that region's price table (legacy records without a region remain readable and fall back to the active region). Selecting **Update Prices** now downloads price tables for both the active region and any other regions present in the current period's usage.
+- Fixed AWS public price-file parsing so `cached_input_tokens` entries (such as OpenAI GPT-5.5) map to cache-read pricing instead of overwriting standard input pricing, and updated price-table lookup so all OpenAI GPT models match their `OpenAI ...` entries in the public price file.
+- The **Thinking Effort** picker now shows documented model default effort levels (such as `Default (Medium)` for Claude Opus 5.6 and `Default (High)` for Claude Fable 5.2) when stated on AWS model cards. Requests with required tool choice now avoid 400 errors on adaptive-thinking models by omitting forced `toolChoice` on always-on models and disabling thinking on toggleable adaptive models.
+- Bedrock `data retention mode` errors now display localized guidance explaining the account-level `aws_review` (or approved ZDR) requirement while preserving diagnostic details. Forced **Update Prices** or proxy changes no longer reuse an in-flight non-forced model-card refresh, and already-cancelled chat requests stop before calling Bedrock.
+- Updated the bundled AWS SDK packages to 3.1197.0 and updated AWS model-card parsing to handle sentence-case `Output modalities` headers and `on the bedrock-runtime endpoint` headings.
+
 ## 2.2.0 (2026-12-24)
 
 - Added Claude Sonnet 5.6 to the built-in list with its published 1M context window, 128K maximum output, prompt caching, and adaptive thinking support. Its thinking cannot be turned off, so **Off** uses low effort.

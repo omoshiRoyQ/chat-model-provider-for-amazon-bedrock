@@ -2,12 +2,16 @@ import type * as vscode from 'vscode';
 import type { TokenUsage } from './native';
 import { migrationMarkerKey, type SharedUsageBacking } from './usageStorage';
 
-/** Token and request totals for one model in the current period. */
+/** Token and request totals for one model (and optional region) in the current period. */
 export interface ModelUsage {
     readonly name: string;
     /** Foundation model ID without a route prefix, used for price lookup. */
     readonly baseId: string;
     readonly route: 'Geo' | 'Global' | 'In-Region';
+    /** AWS region where these requests ran; missing in totals stored before per-region tracking. */
+    readonly region?: string;
+    /** Exact invocation model ID; stored alongside region-prefixed keys so round-trips remain lossless. */
+    readonly invokeId?: string;
     /** Uncached input tokens. */
     readonly inputTokens: number;
     readonly outputTokens: number;
@@ -28,9 +32,12 @@ export interface UsageCounts {
 }
 
 /** Model fields that do not accumulate. */
-export type ModelInfo = Pick<ModelUsage, 'name' | 'baseId' | 'route'>;
+export type ModelInfo = Pick<ModelUsage, 'name' | 'baseId' | 'route' | 'region'>;
 
-/** Current-period totals for one profile. Keys are invocation model IDs, including us. or global. prefixes, so Geo and Global are tracked separately. */
+/**
+ * Current-period totals for one profile. Keys are either `invokeId` (legacy records without a region) or
+ * `<region>|<invokeId>` (per-region records, keeping Geo/Global and distinct regions separated within version 1).
+ */
 export interface UsagePeriod {
     /** Period start time (UTC ISO string). */
     readonly periodStart: string;
@@ -109,15 +116,56 @@ function addCounts(prev: Partial<UsageCounts> | undefined, usage: TokenUsage): U
     };
 }
 
+const USAGE_REGION_SEPARATOR = '|';
+
+function normalizeRegion(region: string | undefined): string | undefined {
+    const trimmed = region?.trim();
+    return trimmed ? trimmed : undefined;
+}
+
+/** Storage key inside `UsagePeriod.models`. Keeps bare `invokeId` when no region is given for legacy compatibility. */
+export function usageEntryKey(invokeId: string, region?: string): string {
+    const normalized = normalizeRegion(region);
+    return normalized ? `${normalized}${USAGE_REGION_SEPARATOR}${invokeId}` : invokeId;
+}
+
+/** Recovers the exact invocation model ID and optional region from a `UsagePeriod.models` entry. */
+export function resolveUsageEntry(key: string, usage: Pick<ModelUsage, 'invokeId' | 'region'>): { readonly invokeId: string; readonly region?: string } {
+    const region = normalizeRegion(usage.region);
+    if (typeof usage.invokeId === 'string' && usage.invokeId.length > 0) {
+        return region ? { invokeId: usage.invokeId, region } : { invokeId: usage.invokeId };
+    }
+    const prefix = region ? `${region}${USAGE_REGION_SEPARATOR}` : undefined;
+    const invokeId = prefix && key.startsWith(prefix) ? key.slice(prefix.length) : key;
+    return region ? { invokeId, region } : { invokeId };
+}
+
+/** Sorted distinct AWS regions recorded in `period.models` (excludes legacy entries without a region). */
+export function usageRegions(period: UsagePeriod): string[] {
+    const regions = new Set<string>();
+    for (const entry of Object.values(period.models)) {
+        const region = normalizeRegion(entry.region);
+        if (region) {
+            regions.add(region);
+        }
+    }
+    return [...regions].sort();
+}
+
 /** Adds one request's token and request totals to the current period (pure function for easier testing). */
 export function addUsage(period: UsagePeriod, invokeId: string, info: ModelInfo, usage: TokenUsage, longContext = false): UsagePeriod {
-    const prev = period.models[invokeId];
+    const region = normalizeRegion(info.region);
+    const key = usageEntryKey(invokeId, region);
+    const prev = period.models[key];
     return {
         ...period,
         models: {
             ...period.models,
-            [invokeId]: {
-                ...info,
+            [key]: {
+                name: info.name,
+                baseId: info.baseId,
+                route: info.route,
+                ...(region ? { region, invokeId } : {}),
                 ...addCounts(prev, usage),
                 ...(longContext ? { longContext: addCounts(prev?.longContext, usage) } : prev?.longContext ? { longContext: prev.longContext } : {}),
             },

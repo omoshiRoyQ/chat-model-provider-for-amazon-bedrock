@@ -52,6 +52,20 @@ describe('describeError', () => {
         expect(message).toContain('model=us.openai.gpt-6-luna');
     });
 
+    it('data retention mode 錯誤提示需將帳號設為 aws_review 並保留診斷欄位', () => {
+        const error = awsError(
+            'ValidationException',
+            "The model returned the following errors: data retention mode 'default' is not available for this model",
+            400,
+        );
+        const message = describeError(error, 'us.anthropic.claude-fable-5-2', 'Native', 'dev');
+        for (const part of ['aws_review', 'ZDR', 'model=us.anthropic.claude-fable-5-2', 'path=Native', 'code=ValidationException', 'http=400', 'requestId=req-1', "data retention mode 'default' is not available for this model"]) {
+            expect(message).toContain(part);
+        }
+        expect(describeError(awsError('ValidationException', 'bad request', 400), 'm', 'Native', 'dev')).not.toContain('aws_review');
+        expect(describeError(awsError('AccessDeniedException', "data retention mode 'default' is not available", 403), 'm', 'Native', 'dev')).not.toContain('aws_review');
+    });
+
     it('一般的 AccessDeniedException 不當成 Marketplace 或 credential 問題', () => {
         const error = awsError('AccessDeniedException', 'not authorized to perform bedrock:InvokeModel', 403);
         expect(isCredentialError(error)).toBe(false);

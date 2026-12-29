@@ -20,7 +20,11 @@ const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
  * `memento` is read only to migrate a cache saved by older versions; nothing new is written to it except the migration marker.
  */
 export class ModelCardStore {
-    private inFlight: Promise<{ fetched: number; failed: string[] }> | undefined;
+    private inFlight: {
+        promise: Promise<{ fetched: number; failed: string[] }>;
+        force: boolean;
+        proxyUrl: string | undefined;
+    } | undefined;
 
     constructor(
         private readonly memento: vscode.Memento,
@@ -79,8 +83,11 @@ export class ModelCardStore {
                 continue;
             }
             const thinking = card.thinking === 'adaptive' || card.thinking === 'adaptiveAlways' ? card.thinking : undefined;
-            const sanitized = card.thinking !== undefined && thinking === undefined
-                ? { ...card, thinking: undefined }
+            const defaultEffort = card.defaultEffort === 'low' || card.defaultEffort === 'medium' || card.defaultEffort === 'high' || card.defaultEffort === 'xhigh' || card.defaultEffort === 'max'
+                ? card.defaultEffort
+                : undefined;
+            const sanitized = (card.thinking !== undefined && thinking === undefined) || (card.defaultEffort !== undefined && defaultEffort === undefined)
+                ? { ...card, thinking, defaultEffort }
                 : card;
             for (const id of card.runtimeIds) {
                 if (typeof id === 'string' && !byId.has(id)) {
@@ -109,10 +116,18 @@ export class ModelCardStore {
      * Pages that fail are skipped and the searched list is cleared, so the next model-list load tries again.
      */
     refresh(unknownIds: readonly string[], now = Date.now(), force = false, proxyUrl?: string): Promise<{ fetched: number; failed: string[] }> {
-        this.inFlight ??= this.download(unknownIds, now, force, proxyUrl).finally(() => {
-            this.inFlight = undefined;
+        const active = this.inFlight;
+        if (active && active.proxyUrl === proxyUrl && (!force || active.force)) {
+            return active.promise;
+        }
+        const run = (): Promise<{ fetched: number; failed: string[] }> => this.download(unknownIds, now, force, proxyUrl);
+        const promise = (active ? active.promise.then(run, run) : run()).finally(() => {
+            if (this.inFlight?.promise === promise) {
+                this.inFlight = undefined;
+            }
         });
-        return this.inFlight;
+        this.inFlight = { promise, force, proxyUrl };
+        return promise;
     }
 
     private async download(unknownIds: readonly string[], now: number, force: boolean, proxyUrl?: string): Promise<{ fetched: number; failed: string[] }> {

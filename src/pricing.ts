@@ -60,12 +60,14 @@ const EDITION_SUFFIX = / \(Amazon Bedrock Edition\)$/;
  * Entries without Global are Geo (standard prices outside cross-region profiles).
  * Prompt-cache usagetypes (5-minute TTL): legacy `CacheReadInputTokenCount(_Global)`, `CacheWriteInputTokenCount(_Global)`;
  * current `cache_read_tokens(_global)_standard`, `cache_write_tokens(_global)_standard`.
+ * OpenAI models (2026-12-22): `cached_input_tokens(_long_ctx)(_global)_standard` is the cache-read price.
  * 1-hour cache writes (`CacheWrite1hInputTokenCount`, `cache_write_tokens_1h_*`) are not used by this extension and do not match.
  * GPT-6 Astra (2026-10-04): 30-minute cache writes `cache_write_tokens_30m_*`, and a `_long_ctx` tier for every token type.
+ * Anchored right after the region code prefix (`:<REGION>_`) so `cached_input_tokens` cannot match `input_tokens`.
  * Other billing types, such as batch and provisioned capacity, do not match and are skipped.
  */
 const USAGE_PATTERN =
-    /_(InputTokenCount|OutputTokenCount|CacheReadInputTokenCount|CacheWriteInputTokenCount|input_tokens|output_tokens|cache_read_tokens|cache_write_tokens)(_30m)?(_long_ctx)?(_Global|_global)?(_standard)?-Units$/;
+    /:[A-Z0-9]+_(InputTokenCount|OutputTokenCount|CacheReadInputTokenCount|CacheWriteInputTokenCount|input_tokens|output_tokens|cached_input_tokens|cache_read_tokens|cache_write_tokens)(_30m)?(_long_ctx)?(_Global|_global)?(_standard)?-Units$/;
 
 type PriceKind = 'in' | 'out' | 'read' | 'write';
 
@@ -75,6 +77,7 @@ const KIND_BY_USAGE: Readonly<Record<string, PriceKind>> = {
     OutputTokenCount: 'out',
     output_tokens: 'out',
     CacheReadInputTokenCount: 'read',
+    cached_input_tokens: 'read',
     cache_read_tokens: 'read',
     CacheWriteInputTokenCount: 'write',
     cache_write_tokens: 'write',
@@ -166,8 +169,8 @@ export type PriceSource = 'custom' | 'table' | 'modelCard';
 
 /**
  * Looks up a price in this order: user-defined price, price table (matched by name), then model-card prices (by foundation model ID).
- * If no foundation model is found, the model name may be a profile name (for example, "Anthropic Claude 3 Sonnet"),
- * so also try the name without the "Anthropic " prefix.
+ * Also tries stripping the "Anthropic " prefix (for profile names when no foundation model is found) and adding
+ * "OpenAI " (and normalizing "GPT <ver>" to "GPT-<ver>") for OpenAI price-table entries.
  * In-Region calls use the price table's Geo price (it has no separate one), but only the In-Region row of a model card.
  */
 export function lookupPrice(
@@ -182,14 +185,20 @@ export function lookupPrice(
     if (own) {
         return { price: own, source: 'custom' };
     }
-    const altName = name.replace(/^Anthropic /, '');
-    const entry = table?.models && Object.hasOwn(table.models, name)
-        ? table.models[name]
-        : table?.models && Object.hasOwn(table.models, altName)
-            ? table.models[altName]
-            : undefined;
-    if (entry) {
-        return { price: route === 'Global' ? entry.global : entry.geo, source: 'table' };
+    const tableModels = table?.models;
+    if (tableModels) {
+        const candidates = [
+            name,
+            name.replace(/^Anthropic /, ''),
+            `OpenAI ${name}`,
+            `OpenAI ${name.replace(/^GPT (\d)/, 'GPT-$1')}`,
+        ];
+        for (const candidate of candidates) {
+            if (Object.hasOwn(tableModels, candidate)) {
+                const entry = tableModels[candidate];
+                return { price: route === 'Global' ? entry.global : entry.geo, source: 'table' };
+            }
+        }
     }
     const pricing = cards.get(baseId)?.pricing;
     const card = route === 'Global' ? pricing?.global : route === 'Geo' ? pricing?.geo : pricing?.inRegion;
