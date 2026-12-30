@@ -54,7 +54,7 @@ Bedrock 專屬流程在 `.agents/skills/update-catalog/`。
 
 ## Release Approval
 
-- 發布前閘門順序：開發驗收期掛暫時版號（`<下一 patch>-dev`）→ 封裝待測 VSIX 並安裝實機驗收 → 安全稽核（有程式碼或信任邊界異動時排在最終封裝前）→ 清理未使用匯出、核對 `MAP.md` 日期與異動模組職責、定版切換正式版號並更新當日三語 `CHANGELOG`（掃描全 repo 確認無殘留 `-dev` 或過時舊版號引用）→ 封裝最終 VSIX → 發布稽核。
+- 發布前閘門順序：開發驗收期掛暫時版號（`<下一 patch>-dev`）→ 封裝待測 VSIX 並安裝實機驗收 → 安全稽核（有程式碼或信任邊界異動時排在最終封裝前）→ 清理未使用匯出、核對 `MAP.md` 日期與異動模組職責、定版切換正式版號並更新當日三語 `CHANGELOG`（掃描全 repo 確認無殘留 `-dev` 或過時舊版號引用，並在封裝前對本次異動文件跑 `doc_structure`、`map` 與完整 `q_check_text` 含 `[需判斷]`）→ 封裝最終 VSIX → 發布稽核。
 - 開發與驗收期間首次封裝待測 VSIX 前，先將 `package.json` 改為暫時版號 `<下一 patch>-dev`（如 `2.1.2` 後用 `2.1.3-dev`）以與已發布舊版區隔；驗收期間重封維持該暫時版號，不必每次遞增、無須先寫 `CHANGELOG`，也不例行核對 VSIX 內容或比對 SHA-256。
 - 正式定版封裝前只確認正式版號（相容新增功能升 minor、僅修錯升 patch、不相容變更先確認 major），並提醒由使用者自行以獨立流程執行安全稽核與發布稽核（必要時附上建議稽核範圍）；回答前不進行最終封裝，開發對話不代跑或臨場替代，略過亦不代表稽核通過。
 - Marketplace 發布與 Git 寫入只列指令，由使用者執行。不封裝用 `verify`，需 VSIX 用 `package`，兩者不重複。
@@ -74,7 +74,7 @@ Bedrock 專屬流程在 `.agents/skills/update-catalog/`。
 - Bedrock 與認證子請求都忽略 AWS SDK 的自訂 endpoint 設定，只連 SDK 預設 HTTPS endpoint；Proxy 只由 machine scope 的 `proxyUrl` 明確設定。直連、HTTPS proxy 與 proxy tunnel 後的目的端都必須驗證 TLS 憑證，不因 Node 環境的設定略過驗證。
 - 不可複製三個參考 extension（`arifum.bedrock-vscode-chat`、`easytocloud.bedrock-mantle-vscode-chat`、`abhimanyus1997.bedrock-bridge-copilot`）的程式碼，只能參考做法。理由：使用者的決定。
 - Credential 一律交給 AWS SDK provider（如 `fromIni({ profile })`），每次請求都透過 provider 取得；不可把 `accessKeyId`、`secretAccessKey`、`sessionToken` 存進自己的變數或快取重用。理由：參考 extension 在 SSO 過期後不會重新整理，就是這個原因。
-- SSO token 過期（`ExpiredTokenException`、`TokenRefreshRequired`、`CredentialsProviderError` 等）時，顯示明確錯誤並提示執行 `aws sso login --profile <name>`，提供「登入」按鈕；不可只回一般錯誤，也不可無聲重試。只有使用者按下按鈕才執行 `aws sso login`，不可背景自動執行，也不可自動重送失敗的 Chat 請求。理由：自動開瀏覽器會嚇到使用者，而 VS Code 會頻繁在背景查詢模型清單。
+- SSO token 過期（`ExpiredTokenException`、`TokenRefreshRequired`、`CredentialsProviderError` 等）時，統一只在狀態列顯示 `Bedrock: Sign in` 按鈕，不彈出帶登入按鈕的錯誤通知（避免從狀態列登入後通知無法自動關閉）；Chat 錯誤訊息仍須明確提示狀態列按鈕並附上 `aws sso login --profile <name>`，不可只回一般錯誤，也不可無聲重試。只有使用者按下按鈕才執行 `aws sso login`，不可背景自動執行，也不可自動重送失敗的 Chat 請求。理由：自動開瀏覽器會嚇到使用者，而 VS Code 會頻繁在背景查詢模型清單。
 - 回報給 VS Code 的 `maxInputTokens`、`maxOutputTokens` 必須有來源（AWS 文件或 API 回傳值）並在程式碼註解標明；無來源的模型用保守值並寫進 log。不可從模型名稱推測（反例：看到 `claude` 就回報 200K）。理由：參考 extension 回報錯誤的 context window。
 - 模型呼叫失敗時，錯誤訊息要包含 model ID、呼叫路徑（目前固定為 Native）與 AWS 回傳的原始錯誤碼。理由：參考 extension 有部分模型失敗卻無從判斷原因。
 - 只有與帳號無關的失敗才能在 `PROBED_CAPABILITIES` 用 `unsupported` 排除模型（已下線用 `retired`，不支援 Converse 用 `noConverse`，實測不支援工具用 `tools: false`）。帳號權限或帳號設定造成的失敗一律不排除，因為別的帳號可能可以用。反例：Pegasus 1.5 因 `AccessDeniedException`（Marketplace 訂閱或帳號不開放）不可排除；Fable 的 data retention mode（需帳號設為 `aws_review`）不可排除；Sonnet 4 的「Legacy 且 30 天未使用」不可排除。理由：排除會套用到所有使用者，替所有人隱藏模型。
@@ -83,3 +83,4 @@ Bedrock 專屬流程在 `.agents/skills/update-catalog/`。
 
 - 不要為了「讓受限模式可用」而宣告 `capabilities.untrustedWorkspaces`：Restricted Mode 下 VS Code Chat 自己封鎖所有模型（顯示「Models unavailable while in Restricted mode」），宣告 `limited` 也無法改變（2026-10-09 實測）。未宣告時 extension 在受限模式停用，屬預期行為，資安稽核不必列為發現。
 - 這台電腦按 F5 時，Extension Development Host 視窗出現 `command '...' not found` 是假線索：真因是 js-debug 連 `::1:<port>` 被拒（`ECONNREFUSED`），Extension Host 60 秒後逾時，沒有任何 extension 在執行（2026-09-25 發生三次）。專案已移除 `.vscode/` 與開發 Host 腳本，統一改以封裝 VSIX 後安裝測試（2026-11-28 決定）。
+- VS Code Chat 模型選單會以固定格式（`<名稱> · <context>`）覆寫滑鼠懸停提示，不會顯示擴充功能回傳的 `LanguageModelChatInformation.tooltip`（2026-12-29 實測）；勿將需要讓使用者看到的提示資訊（如模型預設 thinking effort）只放進 `tooltip`。

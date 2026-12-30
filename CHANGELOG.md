@@ -2,6 +2,11 @@
 
 [TW](CHANGELOG.zh-tw.md) | [JA](CHANGELOG.ja.md)
 
+## 2.3.1 (2026-12-31)
+
+- Credential expiration and invalid-credential errors now show only the **Bedrock: Sign in** status-bar button instead of also popping up an error notification that cannot dismiss automatically after signing in from the status bar, and Chat error messages now direct you to that status-bar button or `aws sso login`. Changing or clearing `amazonBedrockProvider.profile` now resets stale sign-in prompts so the status bar reflects the active profile.
+- Hardened email redaction in error diagnostics against quadratic regex backtracking on long repeated-character error messages.
+
 ## 2.3.0 (2026-12-29)
 
 - Added Claude Opus 5.6 and Claude Fable 5.2 to the built-in list with their published 1M context window, 128K maximum output, prompt caching, and always-on adaptive thinking support, and enabled Native Converse support for OpenAI GPT-5.4 and GPT-5.5 now that AWS supports them on `bedrock-runtime`. Recorded live tool and image capability results for newly probed models (including Fable 5/5.1/5.2, Opus 5.6, GPT-5.4/5.5, Qwen3 Coder Next, and Mistral Small) and excluded TwelveLabs Pegasus 1.5 as non-Converse.

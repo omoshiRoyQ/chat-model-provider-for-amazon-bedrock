@@ -32,7 +32,7 @@ export class TokenStatusBar implements vscode.Disposable {
 }
 
 /** Formats 25495 as 25.5K; values below 1000 are shown as-is. */
-export function formatTokens(n: number): string {
+function formatTokens(n: number): string {
     if (n < 1_000) {
         return String(n);
     }

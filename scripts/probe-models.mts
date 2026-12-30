@@ -23,7 +23,8 @@ function saveResults(): void {
     writeFileSync(RESULT_FILE, `${output.join('\n')}\n`, 'utf8');
 }
 
-const { values: args } = parseArgs({ options: { profile: { type: 'string' }, region: { type: 'string' }, scope: { type: 'string', default: 'geo' } } });
+const rawArgs = process.argv.slice(2);
+const { values: args } = parseArgs({ args: rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs, options: { profile: { type: 'string' }, region: { type: 'string' }, scope: { type: 'string', default: 'geo' } } });
 if (!args.profile || !args.region || (args.scope !== 'geo' && args.scope !== 'global')) {
     console.error('Usage: pnpm run probe-models --profile <name> --region <region> [--scope geo|global]');
     process.exit(1);

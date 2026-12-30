@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-export const MODEL_VISIBILITY_SETTING = 'modelVisibility';
+const MODEL_VISIBILITY_SETTING = 'modelVisibility';
 
 /** Namespaces/families observed in models.ts and models.test.ts; these labels do not imply availability. */
 export const MODEL_PROVIDERS = [
@@ -23,10 +23,10 @@ export const MODEL_PROVIDERS = [
 ] as const;
 
 export type ModelProvider = typeof MODEL_PROVIDERS[number]['key'] | 'other';
-export const VERSION_FAMILIES = ['claude', 'gpt', 'grok'] as const;
+const VERSION_FAMILIES = ['claude', 'gpt', 'grok'] as const;
 export type VersionFamily = typeof VERSION_FAMILIES[number];
 /** The provider each version family belongs to; its threshold only matters while that provider is visible. */
-export const VERSION_FAMILY_PROVIDERS: Readonly<Record<VersionFamily, ModelProvider>> = { claude: 'anthropic', gpt: 'openai', grok: 'xai' };
+const VERSION_FAMILY_PROVIDERS: Readonly<Record<VersionFamily, ModelProvider>> = { claude: 'anthropic', gpt: 'openai', grok: 'xai' };
 export interface ModelVisibility {
     readonly mode: 'all' | 'selected';
     readonly providers: readonly ModelProvider[];

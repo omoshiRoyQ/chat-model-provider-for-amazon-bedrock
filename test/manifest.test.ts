@@ -95,10 +95,10 @@ describe('extension manifest and localization contract', () => {
         const japanese = readJson<Record<string, string>>('l10n/bundle.l10n.ja.json');
 
         expect(taiwan['Show Logs']).toBe('顯示紀錄');
-        expect(taiwan['Sign in']).toBe('登入');
+        expect(taiwan['Bedrock: Sign in']).toBe('Bedrock：登入');
         expect(taiwan['Reset']).toBe('重設');
         expect(japanese['Show Logs']).toBe('ログを表示');
-        expect(japanese['Sign in']).toBe('サインイン');
+        expect(japanese['Bedrock: Sign in']).toBe('Bedrock：サインイン');
         expect(japanese['Reset']).toBe('リセット');
         for (const bundle of [taiwan, japanese]) {
             expect(bundle['Default']).toBe('Default');
@@ -164,7 +164,7 @@ describe('extension manifest and localization contract', () => {
         const { scripts } = readJson<{ scripts: Record<string, string> }>('package.json');
         expect(scripts.package).toBe("node -e \"require('node:fs').mkdirSync('.tmp', { recursive: true })\" && vsce package --no-dependencies --out .tmp && vsce ls --no-dependencies");
         expect(scripts['vscode:prepublish']).toBe('pnpm run typecheck && pnpm run check && node esbuild.mjs --production && pnpm test');
-        expect(scripts.check).toBe('node scripts/check-licenses.mjs && node scripts/check-l10n.mjs');
+        expect(scripts.check).toBe('node scripts/check-licenses.mjs && node scripts/check-l10n.mjs && node scripts/check-exports.mjs');
         expect(scripts.verify).toBe('pnpm run typecheck && node esbuild.mjs && pnpm test && pnpm run check && vsce ls --no-dependencies');
         expect(scripts['package:verified']).toBeUndefined();
         expect(scripts.package).not.toMatch(/verify|compile|probe-models|check-model-cards|publish|install/);

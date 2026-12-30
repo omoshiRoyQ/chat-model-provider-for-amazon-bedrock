@@ -1,6 +1,6 @@
 # chat-model-provider-for-amazon-bedrock Map
 
-最後核對：2026-12-29，核對範圍：專案根目錄、.agents、scripts／src／test 檔案職責
+最後核對：2026-12-31，核對範圍：專案根目錄、.agents、scripts／src／test 檔案職責
 
 ## File Map
 
@@ -11,7 +11,7 @@
 - `esbuild.mjs`：extension bundle 建置。
 - `tsconfig.json`、`tsconfig.test.json`、`vitest.config.mts`：型別檢查與 Vitest 設定。
 - `.agents/skills/update-catalog/`：模型目錄更新流程。
-- `scripts/check-licenses.mjs`、`scripts/check-l10n.mjs`：封裝前授權及語系檢查。
+- `scripts/check-licenses.mjs`、`scripts/check-l10n.mjs`、`scripts/check-exports.mjs`：封裝前授權、語系及未使用值匯出檢查。
 - `scripts/check-model-cards.mts`、`scripts/probe-models.mts`：模型卡檢查與能力探測。
 - `src/extension.ts`：啟用、provider／命令／狀態列註冊、設定變更處理。
 - `src/provider.ts`：Chat provider、模型清單生命週期、固定模型組合展開、請求處理。

@@ -8,7 +8,7 @@ import type { ThinkingStyle } from './models';
 import type { ModelPrice, RoutePrices, TokenPrice } from './pricing';
 import type { DefaultThinkingEffort } from './thinking';
 
-export const MODEL_CARD_BASE_URL = 'https://docs.aws.amazon.com/bedrock/latest/userguide/';
+const MODEL_CARD_BASE_URL = 'https://docs.aws.amazon.com/bedrock/latest/userguide/';
 /** Table of contents of the Bedrock user guide; lists every model-card page. */
 export const MODEL_CARD_INDEX_URL = `${MODEL_CARD_BASE_URL}toc-contents.json`;
 

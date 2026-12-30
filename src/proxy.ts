@@ -18,7 +18,7 @@ const inflateAsync = promisify(inflate);
 export function redactAwsIdentity(message: string): string {
     return message
         .replace(/\bUser:\s*arn:[^\s]+/gi, 'User: [AWS principal redacted]')
-        .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email redacted]');
+        .replace(/(^|[^A-Z0-9._%+-])([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})\b/gi, '$1[email redacted]');
 }
 
 export const BEDROCK_CLIENT_SECURITY = {

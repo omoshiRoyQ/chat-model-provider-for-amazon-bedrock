@@ -124,7 +124,7 @@ export function describeError(error: unknown, modelId: string, path: CallPath, p
     }
     if (isCredentialError(error)) {
         return vscode.l10n.t(
-            'AWS credentials for profile "{0}" are expired or invalid. Select "Sign in", or run `aws sso login --profile {0}` in a terminal, then try again. ({1}) {2}',
+            'AWS credentials for profile "{0}" are expired or invalid. Select "Bedrock: Sign in" in the status bar, or run `aws sso login --profile {0}` in a terminal, then try again. ({1}) {2}',
             profile,
             detail,
             redactAwsIdentity(e.message ?? ''),

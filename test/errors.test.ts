@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeError, describeErrorForLog, isCredentialError, isSystemMessageUnsupported, withOperationContext } from '../src/errors';
+import { describeError, describeErrorForLog, isCredentialError, isSystemMessageUnsupported, redactAwsIdentity, withOperationContext } from '../src/errors';
 
 /**
  * Expected values come from AGENTS.md (errors include the model ID, call path, and AWS error code; expired SSO prompts for aws sso login)
@@ -35,7 +35,7 @@ describe('describeError', () => {
         const error = awsError('CredentialsProviderError', "Token is expired. To refresh this SSO session run 'aws sso login' with the corresponding profile.");
         expect(isCredentialError(error)).toBe(true);
         const message = describeError(error, 'us.x', 'Native', 'dev');
-        expect(message).toContain('Select "Sign in"');
+        expect(message).toContain('Select "Bedrock: Sign in" in the status bar');
         expect(message).toContain('aws sso login --profile dev');
         expect(message).toContain('code=CredentialsProviderError');
     });
@@ -141,5 +141,18 @@ describe('describeErrorForLog', () => {
         expect(describeErrorForLog(error, 'global.x', 'Native', 'dev')).toBe(
             'AWS credentials for profile "dev" are expired or invalid. (model=global.x, path=Native, code=CredentialsProviderError, requestId=req-1) Token expired.',
         );
+    });
+});
+
+describe('redactAwsIdentity', () => {
+    it('redacts emails in common error contexts and stays linear on repeated dot-separated tokens', () => {
+        expect(redactAwsIdentity('user.name@example.com failed')).toBe('[email redacted] failed');
+        expect(redactAwsIdentity('denied (user+1@example.co.jp, admin@example.org).')).toBe(
+            'denied ([email redacted], [email redacted]).',
+        );
+        const repeated = 'a.'.repeat(20_000);
+        const start = performance.now();
+        expect(redactAwsIdentity(repeated)).toBe(repeated);
+        expect(performance.now() - start).toBeLessThan(100);
     });
 });

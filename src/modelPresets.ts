@@ -4,8 +4,8 @@ import type { ResolvedModel } from './models';
 import { effortLabel } from './statusBar';
 import { THINKING_EFFORTS, type ThinkingEffort } from './thinking';
 
-export const MODEL_PRESETS_SETTING = 'modelPresets';
-export const PRESET_ROUTES: readonly ResolvedModel['route'][] = ['Geo', 'Global', 'In-Region'];
+const MODEL_PRESETS_SETTING = 'modelPresets';
+const PRESET_ROUTES: readonly ResolvedModel['route'][] = ['Geo', 'Global', 'In-Region'];
 
 /** A fixed model/route/effort combination. The display name is generated, never stored. */
 export interface ModelPreset {

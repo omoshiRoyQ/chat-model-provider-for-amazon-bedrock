@@ -2,6 +2,11 @@
 
 [EN](CHANGELOG.md) | [JA](CHANGELOG.ja.md)
 
+## 2.3.1（2026-12-31）
+
+- 憑證過期或無效時，現在只會在狀態列顯示 **Bedrock：登入** 按鈕，不再同時彈出從狀態列登入後無法自動關閉的錯誤通知，Chat 錯誤訊息亦改為引導按狀態列按鈕或執行 `aws sso login`。變更或清空 `amazonBedrockProvider.profile` 時也會重設舊的登入提示狀態，讓狀態列顯示目前使用中的 profile。
+- 強化錯誤診斷訊息的電子郵件遮蔽規則，避免超長重複字元錯誤訊息引發正規表達式二次方回溯延遲。
+
 ## 2.3.0（2026-12-29）
 
 - 內建清單加入 Claude Opus 5.6 與 Claude Fable 5.2（套用公開的 1M context window、128K 最大輸出、prompt caching 與常駐 adaptive thinking 支援），並啟用已於 `bedrock-runtime` 支援 Native Converse 的 OpenAI GPT-5.4 與 GPT-5.5。同時補齊最新實測模型的工具與圖片能力紀錄（含 Fable 5／5.1／5.2、Opus 5.6、GPT-5.4／5.5、Qwen3 Coder Next 與 Mistral Small），並將不支援 Converse 的 TwelveLabs Pegasus 1.5 排除。

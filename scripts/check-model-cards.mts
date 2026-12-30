@@ -10,10 +10,21 @@ import { BEDROCK_CLIENT_SECURITY, createAwsRequestHandler, createNamedProfileCre
 
 const CONCURRENCY = 6;
 const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
-const { values: args } = parseArgs({ options: { profile: { type: 'string' }, region: { type: 'string' } } });
+const rawArgs = process.argv.slice(2);
+const { values: args } = parseArgs({ args: rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs, options: { profile: { type: 'string' }, region: { type: 'string' } } });
 
 function fetchText(url: string): Promise<string> {
     return fetchHttpsText(url, { timeoutMs: 30_000, maxBytes: MAX_DOWNLOAD_BYTES });
+}
+
+function hasPricingTable(markdown: string): boolean {
+    const start = markdown.search(/^## Pricing\b/m);
+    if (start < 0) {
+        return false;
+    }
+    const rest = markdown.slice(start + 1);
+    const end = rest.search(/^## /m);
+    return /\| \$\d/.test(end < 0 ? rest : rest.slice(0, end));
 }
 
 const isClaudeOrGpt = (id: string) => id.startsWith('anthropic.') || id.startsWith('openai.');
@@ -131,7 +142,7 @@ await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
                     unparsed.push(`${name}: ${label} is "${raw.trim()}"`);
                 }
             }
-            if (!card.pricing && /^## Pricing[\s\S]*\| \$\d/m.test(markdown)) {
+            if (!card.pricing && hasPricingTable(markdown)) {
                 unparsed.push(`${name}: the Pricing section has a price table that failed to parse`);
             }
         } catch (error) {

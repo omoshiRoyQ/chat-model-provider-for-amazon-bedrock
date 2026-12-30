@@ -2,6 +2,11 @@
 
 [EN](CHANGELOG.md) | [TW](CHANGELOG.zh-tw.md)
 
+## 2.3.1（2026-12-31）
+
+- 認証情報の期限切れまたは無効時には、ステータスバーからサインインしても自動で閉じられないエラー通知を出さず、ステータスバーの **Bedrock：サインイン** ボタンのみを表示するように変更し、チャットのエラーメッセージも同ボタンまたは `aws sso login` の実行を案内する文言へ更新しました。`amazonBedrockProvider.profile` を変更または空にした場合も古いサインイン案内状態をリセットし、現在のプロファイルを正しく反映します。
+- エラー診断メッセージ内のメールアドレス遮蔽処理を強化し、長い繰り返し文字を含むエラーメッセージで正規表現の二次関数的バックトラックによる遅延が起きないようにしました。
+
 ## 2.3.0（2026-12-29）
 
 - 内蔵リストに Claude Opus 5.6 と Claude Fable 5.2（公開済みの 1M context window、128K 最大出力、prompt caching、常時有効の adaptive thinking 対応）を追加し、`bedrock-runtime` で Native Converse に対応した OpenAI GPT-5.4 と GPT-5.5 を有効化しました。あわせて実測済みモデル（Fable 5／5.1／5.2、Opus 5.6、GPT-5.4／5.5、Qwen3 Coder Next、Mistral Small を含む）のツール・画像対応結果を反映し、Converse 非対応の TwelveLabs Pegasus 1.5 を除外しました。

@@ -7,7 +7,7 @@ import type * as vscode from 'vscode';
 import type { ModelCard } from './modelCards';
 import type { PriceTable } from './pricing';
 
-export const SHARED_PRICES_FILE = 'shared-prices.json';
+const SHARED_PRICES_FILE = 'shared-prices.json';
 export const SHARED_MODEL_CARDS_FILE = 'shared-model-cards.json';
 export const MODEL_CARD_MIGRATION_MARKER_KEY = 'modelCardMigratedToShared';
 

@@ -108,10 +108,8 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
     /** Notifies VS Code to query the model list again when settings change. */
     readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
 
-    /** Whether credentials are currently expired or invalid. */
-    private credentialProblem = false;
-    /** Whether a notification has already been shown during the current unauthenticated period. */
-    private credentialNotified = false;
+    /** Profile whose credentials are currently expired or invalid, if any. */
+    private credentialProblemProfile: string | undefined;
 
     constructor(
         private readonly log: vscode.LogOutputChannel,
@@ -128,6 +126,10 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
                 this.listGeneration++;
                 this.cardsRelevant = false;
                 const settings = readSettings();
+                if (this.credentialProblemProfile !== undefined && this.credentialProblemProfile !== settings.profile) {
+                    this.credentialProblemProfile = undefined;
+                    this.signInBar.hide();
+                }
                 if (this.sourceCache?.key !== JSON.stringify([settings.profile, settings.region, settings.proxyUrl])) this.sourceCache = undefined;
                 this.changeEmitter.fire();
             }
@@ -187,7 +189,7 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
     }
 
     async provideLanguageModelChatInformation(
-        options: { silent: boolean },
+        _options: { silent: boolean },
         _token: vscode.CancellationToken,
     ): Promise<vscode.LanguageModelChatInformation[]> {
         const settings = readSettings();
@@ -196,6 +198,10 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             this.presetsById.clear();
             this.resolvedRegion = '';
             this.cardsRelevant = false;
+            if (this.credentialProblemProfile !== undefined) {
+                this.credentialProblemProfile = undefined;
+                this.signInBar.hide();
+            }
             // VS Code queries the model list frequently; log this state only once to avoid flooding the output.
             if (!this.warnedMissingProfile) {
                 this.log.warn(`No AWS profile is configured at ${CONFIG_SECTION}.profile; no models will be returned`);
@@ -216,12 +222,12 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             const message = describeError(error, LIST_OPERATION, 'Native', settings.profile);
             const logMessage = describeErrorForLog(error, LIST_OPERATION, 'Native', settings.profile);
             if (isCredentialError(error)) {
-                // VS Code queries frequently; log this only once during an unauthenticated period.
-                if (!this.credentialProblem) {
+                // VS Code queries frequently; log this only once per unauthenticated profile.
+                if (this.credentialProblemProfile !== settings.profile) {
                     this.log.error(logMessage);
                 }
-                // With silent=true, VS Code is querying in the background; do not show a notification, only the status-bar sign-in button.
-                this.reportCredentialProblem(settings.profile, message, !options.silent);
+                // Do not show a notification because VS Code cannot dismiss it when sign-in finishes from the status bar.
+                this.reportCredentialProblem(settings.profile);
             } else {
                 this.log.error(logMessage);
                 this.reportModelListError(error, settings.profile, settings.region, message);
@@ -275,31 +281,21 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
     }
 
     /**
-    * Shows the sign-in button. Show a notification only once during each unauthenticated period to avoid flooding;
-    * reset the state after sign-in or when queries recover. The caller is responsible for logging.
+     * Shows the status-bar sign-in button once per unauthenticated period.
+     * Notifications are intentionally omitted so no stale sign-in prompt remains after signing in from the status bar.
      */
-    private reportCredentialProblem(profile: string, message: string, notify: boolean): void {
-        if (!this.credentialProblem) {
-            this.credentialProblem = true;
+    private reportCredentialProblem(profile: string): void {
+        if (this.credentialProblemProfile !== profile) {
+            this.credentialProblemProfile = profile;
             this.signInBar.show(profile);
-        }
-        if (notify && !this.credentialNotified) {
-            this.credentialNotified = true;
-            const signIn = vscode.l10n.t('Sign in');
-            void vscode.window.showErrorMessage(message, signIn).then((choice) => {
-                if (choice === signIn) {
-                    void this.signIn();
-                }
-            });
         }
     }
 
     private clearCredentialProblem(): void {
-        if (this.credentialProblem) {
+        if (this.credentialProblemProfile !== undefined) {
             this.log.info('AWS credentials restored');
         }
-        this.credentialProblem = false;
-        this.credentialNotified = false;
+        this.credentialProblemProfile = undefined;
         this.signInBar.hide();
     }
 
@@ -545,8 +541,8 @@ export class AmazonBedrockProvider implements vscode.LanguageModelChatProvider, 
             const message = describeError(error, callId, 'Native', settings.profile);
             this.log.error(describeErrorForLog(error, callId, 'Native', settings.profile));
             if (isCredentialError(error)) {
-                // The user is actively using Chat, so show a notification with a sign-in button; do not retry the request automatically.
-                this.reportCredentialProblem(settings.profile, message, true);
+                // Show only the status-bar button; Chat displays the thrown error text. Do not retry automatically.
+                this.reportCredentialProblem(settings.profile);
             }
             throw new Error(message);
         }

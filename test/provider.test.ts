@@ -238,6 +238,94 @@ describe('AmazonBedrockProvider sign-in button', () => {
             provider.dispose();
         }
     });
+
+    it('shows only the status-bar button without error notifications on credential failures and hides it after sign-in', async () => {
+        mocks.readSettings.mockReturnValue(settings('dev'));
+        const expired = Object.assign(new Error('Token is expired.'), { name: 'CredentialsProviderError' });
+        mocks.fetchModelSources.mockReset().mockRejectedValue(expired);
+        mocks.stream.mockReset().mockRejectedValue(expired);
+        const showError = vi.spyOn(vscode.window, 'showErrorMessage').mockResolvedValue(undefined);
+        const showInfo = vi.spyOn(vscode.window, 'showInformationMessage').mockResolvedValue(undefined);
+        const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as vscode.LogOutputChannel;
+        const show = vi.fn();
+        const hide = vi.fn();
+        const sso = { run: vi.fn().mockResolvedValue(true) } as unknown as SsoSignIn;
+        const modelCards = { limits: () => new Map(), promptCacheIds: () => new Set<string>(), needsRefresh: () => false } as unknown as ModelCardStore;
+        const provider = new AmazonBedrockProvider(log, { show, hide } as unknown as SignInStatusBar, sso, {
+            thinkingEffort: () => 'default',
+            onUsage: vi.fn(),
+        }, modelCards);
+        const model = { id: 'us.anthropic.test-model', name: 'Test Model', maxOutputTokens: 4_096, capabilities: { imageInput: false } } as vscode.LanguageModelChatInformation;
+        try {
+            expect(await provider.provideLanguageModelChatInformation({ silent: false }, {} as vscode.CancellationToken)).toEqual([]);
+            expect(await provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken)).toEqual([]);
+            expect(log.error).toHaveBeenCalledTimes(1);
+            await expect(provider.provideLanguageModelChatResponse(
+                model,
+                [],
+                { tools: undefined, toolMode: vscode.LanguageModelChatToolMode.Auto },
+                { report: vi.fn() },
+                { isCancellationRequested: false } as vscode.CancellationToken,
+            )).rejects.toThrow('Select "Bedrock: Sign in" in the status bar');
+
+            expect(show).toHaveBeenCalledTimes(1);
+            expect(show).toHaveBeenCalledWith('dev');
+            expect(showError).not.toHaveBeenCalled();
+
+            await provider.signIn();
+            expect(sso.run).toHaveBeenCalledWith('dev');
+            expect(hide).toHaveBeenCalledTimes(1);
+            expect(showInfo).toHaveBeenCalledTimes(1);
+            expect(showError).not.toHaveBeenCalled();
+        } finally {
+            showError.mockRestore();
+            showInfo.mockRestore();
+            provider.dispose();
+        }
+    });
+
+    it('resets stale sign-in state when profile changes or is cleared during an unauthenticated period', async () => {
+        let onConfigChange: ((e: vscode.ConfigurationChangeEvent) => void) | undefined;
+        const configSpy = vi.spyOn(vscode.workspace, 'onDidChangeConfiguration').mockImplementation((callback) => {
+            onConfigChange = callback;
+            return { dispose() { } };
+        });
+        mocks.readSettings.mockReturnValue(settings('profile-a'));
+        const expired = Object.assign(new Error('Token is expired.'), { name: 'CredentialsProviderError' });
+        mocks.fetchModelSources.mockReset().mockRejectedValue(expired);
+        const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as vscode.LogOutputChannel;
+        const show = vi.fn();
+        const hide = vi.fn();
+        const modelCards = { limits: () => new Map(), promptCacheIds: () => new Set<string>(), needsRefresh: () => false } as unknown as ModelCardStore;
+        const provider = new AmazonBedrockProvider(log, { show, hide } as unknown as SignInStatusBar, { run: vi.fn() } as unknown as SsoSignIn, {
+            thinkingEffort: () => 'default',
+            onUsage: vi.fn(),
+        }, modelCards);
+        try {
+            await provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken);
+            expect(show).toHaveBeenCalledTimes(1);
+            expect(show).toHaveBeenLastCalledWith('profile-a');
+            expect(log.error).toHaveBeenCalledTimes(1);
+
+            mocks.readSettings.mockReturnValue(settings('profile-b'));
+            onConfigChange?.({ affectsConfiguration: (section: string) => section === 'amazonBedrockProvider' });
+            expect(hide).toHaveBeenCalledTimes(1);
+
+            await provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken);
+            expect(show).toHaveBeenCalledTimes(2);
+            expect(show).toHaveBeenLastCalledWith('profile-b');
+            expect(log.error).toHaveBeenCalledTimes(2);
+
+            mocks.readSettings.mockReturnValue(settings(''));
+            onConfigChange?.({ affectsConfiguration: (section: string) => section === 'amazonBedrockProvider' });
+            expect(hide).toHaveBeenCalledTimes(2);
+            await provider.provideLanguageModelChatInformation({ silent: true }, {} as vscode.CancellationToken);
+            expect(show).toHaveBeenCalledTimes(2);
+        } finally {
+            configSpy.mockRestore();
+            provider.dispose();
+        }
+    });
 });
 
 /** The rejection message was observed from Mistral 7B Instruct on 2026-10-01; resending as user text is the user's decision. */
@@ -728,7 +816,7 @@ describe('AmazonBedrockProvider model visibility', () => {
         rejectOld(Object.assign(new Error('older token expired'), { name: 'CredentialsProviderError' }));
         expect(await old).toEqual([]);
         expect(log.error).not.toHaveBeenCalled();
-        expect((provider as unknown as { credentialProblem: boolean }).credentialProblem).toBe(false);
+        expect((provider as unknown as { credentialProblemProfile: string | undefined }).credentialProblemProfile).toBeUndefined();
     });
     it('same-key older source success cannot clear the latest credential failure', async () => {
         let finishOld!: (value: ReturnType<typeof sources>) => void;
@@ -740,7 +828,7 @@ describe('AmazonBedrockProvider model visibility', () => {
         mocks.fetchModelSources.mockRejectedValueOnce(Object.assign(new Error('new token expired'), { name: 'CredentialsProviderError' }));
         expect(await list()).toEqual([]);
         finishOld(sources()); await old;
-        expect((provider as unknown as { credentialProblem: boolean }).credentialProblem).toBe(true);
+        expect((provider as unknown as { credentialProblemProfile: string | undefined }).credentialProblemProfile).toBe('<profile>');
     });
 });
 
